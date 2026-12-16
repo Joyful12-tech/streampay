@@ -43,7 +43,12 @@ import {
 } from "@/lib/sponsor";
 import { useToast } from "@/components/toast";
 import { useWallet } from "@/lib/wallet-context";
-import { validateWithdrawal } from "@/lib/withdrawal";
+import {
+  confirmCashOutAmount,
+  validateCashOutAmount,
+  type AnchorLimits,
+} from "@/lib/offramp/amount";
+import CashOutAmountStep from "@/components/offramp/CashOutAmountStep";
 import { formatAmount } from "@/lib/format";
 import DiscoveryConsentModal from "@/components/DiscoveryConsentModal";
 
@@ -129,16 +134,23 @@ export default function StreamDetail() {
   const displayAvailable = live.displayAvailable;
   const loadError = live.error ? describeError(live.error) : "";
 
+  const assetDecimals = assetMeta?.decimals ?? 7;
+  const assetCode = assetMeta?.code ?? "units";
+
+  // Limits come from the selected anchor's reported terms, normalised to the
+  // asset's smallest unit. No anchor selected means no anchor limits.
+  const anchorLimits: AnchorLimits = { minAmount: null, maxAmount: null };
+
   // Auto-prefill the input with the accrued balance while the user has not
   // edited it; explicit edits (isAmountDirty) are never overwritten. The
   // state update runs in a microtask so the effect never sets state
   // synchronously (react-hooks/set-state-in-effect).
   useEffect(() => {
     if (!isAmountDirty && available !== null && available > 0n) {
-      const value = available.toString();
+      const value = formatAmount(available, assetDecimals);
       void Promise.resolve().then(() => setAmount(value));
     }
-  }, [available, isAmountDirty]);
+  }, [available, isAmountDirty, assetDecimals]);
 
   // Live real-time stream push via SSE with polling fallback when disconnected
   const streamAddress = address || stream?.recipient || stream?.sender || null;
@@ -227,8 +239,15 @@ export default function StreamDetail() {
     sponsor !== null && sponsor.active && sponsor.token === stream.token;
   const sponsorBudgetLeft = sponsor !== null && BigInt(sponsor.remaining) > 0n;
 
+  const withdrawTerms = {
+    decimals: assetDecimals,
+    code: assetCode,
+    minAmount: anchorLimits.minAmount,
+    maxAmount: anchorLimits.maxAmount,
+  };
+
   // Validation is executed strictly against on-chain available balance, NOT cosmetic interpolator
-  const validation = validateWithdrawal(amount, available);
+  const validation = validateCashOutAmount(amount, available, withdrawTerms);
 
   async function doWithdraw(max: boolean) {
     if (!address) return;
@@ -244,20 +263,26 @@ export default function StreamDetail() {
         setIsAmountDirty(false);
       } else {
         if (!validation.valid) {
-          const availStr =
-            available !== null && assetMeta
-              ? `${formatAmount(available, assetMeta.decimals)} ${assetMeta.code}`
-              : `${available?.toString()} units`;
-          toast.error(
-            validation.error ||
-              `Amount exceeds the accrued balance (${availStr}). Try “Withdraw max”.`
-          );
+          toast.error(validation.error || "Enter a valid amount.");
           return;
         }
-        await withdrawFromStream(address, stream!.id, validation.amount.toString(), signTransaction);
-        const withdrewStr = assetMeta
-          ? `${formatAmount(validation.amount, assetMeta.decimals)} ${assetMeta.code}`
-          : `${validation.amount} units`;
+        // Confirmation re-validates against a fresh accrued read. The final
+        // amount is the entered amount; it is never silently increased.
+        const freshAvailable = await readAvailable(id);
+        const confirm = confirmCashOutAmount(
+          validation.amount,
+          freshAvailable,
+          withdrawTerms
+        );
+        if (!confirm.valid) {
+          toast.error(confirm.error || "Amount is not valid.");
+          return;
+        }
+        await withdrawFromStream(address, stream!.id, confirm.amount.toString(), signTransaction);
+        const withdrewStr = `${formatAmount(
+          confirm.amount,
+          withdrawTerms.decimals
+        )} ${withdrawTerms.code}`;
         toast.success(`Successfully withdrew ${withdrewStr}.`);
         setAmount("");
         setIsAmountDirty(false);
@@ -293,8 +318,21 @@ export default function StreamDetail() {
    */
   async function doClaimForFree() {
     if (!address || !sponsor) return;
-    const claimAmount =
-      amount !== "" ? BigInt(amount) : (displayAvailable ?? available ?? 0n);
+    let claimAmount: bigint;
+    if (amount !== "") {
+      const claimValidation = validateCashOutAmount(
+        amount,
+        available,
+        withdrawTerms
+      );
+      if (!claimValidation.valid) {
+        setError(claimValidation.error ?? "Enter a valid amount.");
+        return;
+      }
+      claimAmount = claimValidation.amount;
+    } else {
+      claimAmount = displayAvailable ?? available ?? 0n;
+    }
     if (claimAmount <= 0n) {
       setError("Nothing has accrued yet.");
       return;
@@ -347,12 +385,7 @@ export default function StreamDetail() {
     }
   }
 
-  const handlePrefillMax = () => {
-    if (available !== null && available > 0n) {
-      setAmount(available.toString());
-      setIsAmountDirty(true);
-    }
-  };
+
 
   return (
     <main className="wrap">
@@ -498,36 +531,20 @@ export default function StreamDetail() {
       {isRecipient && stream.status === "Active" && (
         <section className="card">
           <h2>Withdraw accrued funds</h2>
+          <CashOutAmountStep
+            available={available}
+            decimals={withdrawTerms.decimals}
+            code={withdrawTerms.code}
+            anchorLimits={anchorLimits}
+            amount={amount}
+            onAmountChange={(value) => {
+              setAmount(value);
+              setIsAmountDirty(true);
+            }}
+            inputLabel={`Withdrawal amount in ${withdrawTerms.code}`}
+            disabled={submitting}
+          />
           <div className="row">
-            <input
-              type="number"
-              min="0"
-              placeholder="amount (defaults to available)"
-              value={amount}
-              onChange={(e) => {
-                setAmount(e.target.value);
-                setIsAmountDirty(true);
-              }}
-              disabled={submitting}
-            />
-            {amount && !isNaN(Number(amount)) && BigInt(amount || "0") > 0n && assetMeta && (
-              <span
-                className="mono muted"
-                style={{ fontSize: "0.85rem", alignSelf: "center", whiteSpace: "nowrap" }}
-              >
-                ≈ {formatAmount(BigInt(amount), assetMeta.decimals)} {assetMeta.code}
-              </span>
-            )}
-            {available !== null && available > 0n && (
-              <button
-                type="button"
-                onClick={handlePrefillMax}
-                disabled={submitting}
-                title="Prefill input with the exact current on-chain available balance"
-              >
-                Prefill Max
-              </button>
-            )}
             <button
               onClick={() => void doWithdraw(false)}
               disabled={!validation.valid || submitting}
@@ -542,11 +559,6 @@ export default function StreamDetail() {
               Withdraw max
             </button>
           </div>
-          {!validation.valid && validation.error && (
-            <p className="err" role="alert">
-              {validation.error}
-            </p>
-          )}
         </section>
       )}
 
