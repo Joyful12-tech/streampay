@@ -172,7 +172,7 @@ export default function SalaryBandsSettingsPage() {
             smallest id) takes precedence.
           </p>
           {error && (
-            <p role="alert" style={{ color: "#ef4444" }}>
+            <p role="alert" className="err">
               {error}
             </p>
           )}
