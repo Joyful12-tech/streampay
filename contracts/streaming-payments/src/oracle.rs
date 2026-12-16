@@ -23,74 +23,17 @@
 //!    strictly *before* any state mutation or token transfers. The accrual math itself
 //!    ([`crate::stream::streamed_at`]) remains a pure function of `now: u64`.
 
-use soroban_sdk::{contracttype, Address, Env, Vec};
+pub use streampay_types::{OracleConfig, OracleReport, ResolvedTime};
 
-use crate::errors::StreamError;
+use soroban_sdk::{Address, Env, Vec};
+
 use crate::events::{OracleConfigUpdated, OracleStaleFallback, OracleTimeReported};
 use crate::stream::{DataKey, TTL_EXTEND_LEDGERS, TTL_THRESHOLD_LEDGERS};
 use crate::surface::{self, Branch};
+use streampay_types::StreamError;
 
 /// Default maximum staleness: 3600 seconds (1 hour).
 pub const DEFAULT_MAX_STALE_SECONDS: u64 = 3600;
-
-#[cfg_attr(
-    not(target_family = "wasm"),
-    doc = " Oracle configuration stored in instance storage."
-)]
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OracleConfig {
-    #[cfg_attr(not(target_family = "wasm"), doc = " Authorized oracle publishers.")]
-    pub publishers: Vec<Address>,
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        doc = " Minimum number of fresh publisher reports required for quorum."
-    )]
-    pub threshold: u32,
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        doc = " Maximum staleness in seconds before a report is considered stale."
-    )]
-    pub max_stale_seconds: u64,
-}
-
-#[cfg_attr(
-    not(target_family = "wasm"),
-    doc = " An individual report from an authorized publisher."
-)]
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OracleReport {
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        doc = " The external reference timestamp."
-    )]
-    pub reported_time: u64,
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        doc = " Ledger timestamp when the report was recorded on-chain."
-    )]
-    pub ledger_time: u64,
-}
-
-#[cfg_attr(
-    not(target_family = "wasm"),
-    doc = " Result of resolving reference time for a stream."
-)]
-#[contracttype]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedTime {
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        doc = " The resolved reference timestamp."
-    )]
-    pub timestamp: u64,
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        doc = " Whether the timestamp came from oracle aggregation (`true`) or ledger fallback (`false`)."
-    )]
-    pub is_oracle: bool,
-}
 
 /// Sets or updates the oracle publisher registry, threshold, and staleness bound.
 /// Must be authorized by the governor.
@@ -269,4 +212,102 @@ pub fn resolve_stream_time(env: &Env, stream_id: u64, use_oracle: bool) -> Resol
         timestamp: median_time,
         is_oracle: true,
     }
+}
+
+pub use streampay_types::{
+    ConditionAttestation, ConditionPredicate, ConditionStatus, StreamCondition,
+};
+
+/// Returns the next condition id, incrementing instance storage.
+pub(crate) fn next_condition_id(env: &Env) -> u64 {
+    let id: u64 = env
+        .storage()
+        .instance()
+        .get(&DataKey::NextConditionId)
+        .unwrap_or(1);
+    env.storage()
+        .instance()
+        .set(&DataKey::NextConditionId, &(id + 1));
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    id
+}
+
+/// Stores a condition record (with TTL extension), as applied by the
+/// admin contract's `admin_register_condition` / `admin_record_attestation`
+/// setters.
+pub fn put_condition(env: &Env, condition: &StreamCondition) {
+    let key = DataKey::StreamCondition(condition.stream_id);
+    #[cfg(test)]
+    crate::cei_trace::record(&std::format!(
+        "write persistent StreamCondition({})",
+        condition.stream_id
+    ));
+    env.storage().persistent().set(&key, condition);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
+/// Stores one publisher's attestation for a stream's condition (with TTL
+/// extension), as applied by the admin contract's
+/// `admin_record_attestation` setter.
+pub fn put_attestation(
+    env: &Env,
+    stream_id: u64,
+    publisher: &Address,
+    attestation: &ConditionPredicate,
+) {
+    let record = ConditionAttestation {
+        publisher: publisher.clone(),
+        predicate: attestation.clone(),
+        ledger_time: env.ledger().timestamp(),
+    };
+    let key = DataKey::ConditionAttestation(stream_id, publisher.clone());
+    #[cfg(test)]
+    crate::cei_trace::record(&std::format!(
+        "write persistent ConditionAttestation({stream_id})"
+    ));
+    env.storage().persistent().set(&key, &record);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
+/// Returns one publisher's attestation for a stream's condition, if recorded.
+pub fn get_condition_attestation(
+    env: &Env,
+    stream_id: u64,
+    publisher: Address,
+) -> Option<ConditionAttestation> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::ConditionAttestation(stream_id, publisher))
+}
+
+/// Checks whether a stream is release-gated by a pending condition.
+/// Returns true if release should be held (conservative fallback: hold release, never auto-release).
+pub fn is_release_gated(env: &Env, stream_id: u64) -> bool {
+    let Some(condition) = env
+        .storage()
+        .persistent()
+        .get::<DataKey, StreamCondition>(&DataKey::StreamCondition(stream_id))
+    else {
+        return false;
+    };
+
+    // If condition is Met, release is allowed. Otherwise, conservative fallback holds release!
+    condition.status != ConditionStatus::Met
+}
+
+/// Returns the condition configuration and status for a stream, if any.
+pub fn get_condition(env: &Env, stream_id: u64) -> Option<StreamCondition> {
+    #[cfg(test)]
+    crate::cei_trace::record(&std::format!(
+        "read persistent StreamCondition({stream_id})"
+    ));
+    env.storage()
+        .persistent()
+        .get(&DataKey::StreamCondition(stream_id))
 }

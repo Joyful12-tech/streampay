@@ -12,10 +12,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { StreamStore } from "../store.js";
+import { decodeEvent, DecodeError } from "../decoder.js";
+import { getValidWithdrawnFixture } from "../corrupt-fixtures.js";
 import type { RateBudgetSnapshot } from "../rpc-manager.js";
 import { IngestPipeline, type EventSource, type EventsPage, type TickReport } from "./pipeline.js";
 import { deriveInFlight, planWindowLedgers, planWindows, type WindowSizeOptions } from "./planner.js";
 import { IngestSequencer } from "./sequencer.js";
+import { globalMetricsRegistry, TelemetryMetricsRegistry } from "../telemetry.js";
+import { MockSorobanRpc } from "../chaos/mock_rpc.js";
 import type { DecodedEvent, EventValue, RpcEvent } from "../types.js";
 
 // ── Fixture helpers ───────────────────────────────────────────────────────────
@@ -439,6 +443,168 @@ describe("IngestSequencer", () => {
     assert.equal(metrics.gapLedgers, 10);
     assert.equal(metrics.ledgersCovered, 60);
     assert.equal(sequencer.coveredThrough, 169);
+  });
+});
+
+// ── Issue #483: Sequencer ledger gap detection, metrics and alerts ────────────
+
+describe("IngestSequencer ledger gap detection and telemetry (Issue #483)", () => {
+  it("emits gap metric and structured warning on skipped ledger range, contiguous produces none, backfill clears gap", () => {
+    globalMetricsRegistry.clear();
+    const sequencer = new IngestSequencer();
+
+    // 1. Contiguous stream produces 0 gaps
+    sequencer.coverWindow({ from: 100, to: 109 });
+    sequencer.coverWindow({ from: 110, to: 119 });
+    assert.equal(sequencer.activeGaps.length, 0, "contiguous stream produces zero gaps");
+    assert.equal(sequencer.metrics().gapWindows, 0);
+    assert.equal(globalMetricsRegistry.getCounter("indexer_ledger_gap_count_total"), 0);
+
+    // Capture console.warn logs
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+
+    try {
+      // 2. Skipped range: skips 120..129, jumps to 130..139
+      sequencer.coverWindow({ from: 130, to: 139 }, "rpc");
+
+      // Exactly 1 gap record
+      assert.equal(sequencer.activeGaps.length, 1, "skipped range produces exactly one gap record");
+      const gap = sequencer.activeGaps[0];
+      assert.equal(gap.from, 120);
+      assert.equal(gap.to, 129);
+      assert.equal(gap.size, 10);
+      assert.equal(gap.source, "rpc");
+
+      // Counter metrics emitted
+      const countMetric = globalMetricsRegistry.getCounter("indexer_ledger_gap_count_total", { source: "rpc" });
+      const sizeMetric = globalMetricsRegistry.getCounter("indexer_ledger_gap_size_total", { source: "rpc" });
+      assert.equal(countMetric, 1, "gap count metric must be 1");
+      assert.equal(sizeMetric, 10, "gap size metric must equal skipped ledgers (10)");
+
+      // Structured warning log contains exact range
+      assert.ok(warnings.some((w) => w.includes("[120..129]") && w.includes("ledger_gap_detected")));
+
+      // 3. Backfill clears the gap state
+      sequencer.backfillWindow({ from: 120, to: 129 });
+      assert.equal(sequencer.activeGaps.length, 0, "backfill must clear the active gap state");
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+
+  it("integrates with MockSorobanRpc SC-03 ledger_gap_skip scenario", () => {
+    globalMetricsRegistry.clear();
+    const sequencer = new IngestSequencer();
+    const mockRpc = new MockSorobanRpc("ledger_gap_skip");
+
+    // Generate windows from mock RPC simulating the fault
+    const windows = mockRpc.generateWindows(1000, 1020, 5);
+    // windows: [1000..1004], then skips [1005..1009], then [1010..1014], [1015..1019], [1020..1020]
+
+    for (const w of windows) {
+      sequencer.coverWindow(w, "mock_rpc");
+    }
+
+    // Exactly one gap record for [1005..1009]
+    assert.equal(sequencer.activeGaps.length, 1, "SC-03 produces exactly one gap record");
+    const gap = sequencer.activeGaps[0];
+    assert.equal(gap.from, 1005);
+    assert.equal(gap.to, 1009);
+    assert.equal(gap.size, 5);
+    assert.equal(gap.source, "mock_rpc");
+
+    // Metrics emitted
+    assert.equal(globalMetricsRegistry.getCounter("indexer_ledger_gap_count_total", { source: "mock_rpc" }), 1);
+    assert.equal(globalMetricsRegistry.getCounter("indexer_ledger_gap_size_total", { source: "mock_rpc" }), 5);
+
+    // Contiguous Mock RPC produces none
+    const cleanRpc = new MockSorobanRpc(null);
+    const cleanSequencer = new IngestSequencer();
+    const cleanWindows = cleanRpc.generateWindows(1000, 1020, 5);
+    for (const w of cleanWindows) {
+      cleanSequencer.coverWindow(w, "mock_rpc");
+    }
+    assert.equal(cleanSequencer.activeGaps.length, 0, "contiguous mock rpc stream produces zero gap records");
+
+    // Backfill clears the gap
+    sequencer.backfillWindow({ from: 1005, to: 1009 });
+    assert.equal(sequencer.activeGaps.length, 0, "backfill clears gap from SC-03 fault");
+  });
+
+  it("resolves interior backfill by splitting into residual gaps and handles repeated partial overlaps", () => {
+    const sequencer = new IngestSequencer();
+    sequencer.coverWindow({ from: 100, to: 119 });
+    // Introduce gap [120..129] of size 10
+    sequencer.coverWindow({ from: 130, to: 139 });
+
+    assert.equal(sequencer.activeGaps.length, 1);
+    assert.equal(sequencer.activeGaps[0].from, 120);
+    assert.equal(sequencer.activeGaps[0].to, 129);
+    assert.equal(sequencer.activeGaps[0].size, 10);
+
+    // 1. Interior backfill: backfill [123..126] inside [120..129]
+    sequencer.backfillWindow({ from: 123, to: 126 });
+
+    // Must split into two residual gaps: [120..122] (size 3) and [127..129] (size 4) totalling 7
+    assert.equal(sequencer.activeGaps.length, 2, "interior backfill must split into 2 residual gaps");
+    assert.equal(sequencer.activeGaps[0].from, 120);
+    assert.equal(sequencer.activeGaps[0].to, 122);
+    assert.equal(sequencer.activeGaps[0].size, 3);
+    assert.equal(sequencer.activeGaps[1].from, 127);
+    assert.equal(sequencer.activeGaps[1].to, 129);
+    assert.equal(sequencer.activeGaps[1].size, 4);
+
+    const totalResidual = sequencer.activeGaps.reduce((acc, g) => acc + g.size, 0);
+    assert.equal(totalResidual, 7, "residual gaps must total 7 ledgers");
+
+    // 2. Repeated partial overlaps:
+    // Backfill prefix of first gap: [120..120] -> residual [121..122] (size 2)
+    sequencer.backfillWindow({ from: 120, to: 120 });
+    assert.equal(sequencer.activeGaps[0].from, 121);
+    assert.equal(sequencer.activeGaps[0].to, 122);
+    assert.equal(sequencer.activeGaps[0].size, 2);
+
+    // Backfill suffix of second gap: [129..129] -> residual [127..128] (size 2)
+    sequencer.backfillWindow({ from: 129, to: 129 });
+    assert.equal(sequencer.activeGaps[1].from, 127);
+    assert.equal(sequencer.activeGaps[1].to, 128);
+    assert.equal(sequencer.activeGaps[1].size, 2);
+
+    // Backfill remainder of first gap: [121..122] -> first gap resolved completely
+    sequencer.backfillWindow({ from: 121, to: 122 });
+    assert.equal(sequencer.activeGaps.length, 1);
+    assert.equal(sequencer.activeGaps[0].from, 127);
+    assert.equal(sequencer.activeGaps[0].to, 128);
+
+    // Backfill remainder of second gap: [127..128] -> all gaps cleared
+    sequencer.backfillWindow({ from: 127, to: 128 });
+    assert.equal(sequencer.activeGaps.length, 0);
+  });
+
+  it("bounds telemetry sample retention and counter map cardinality", () => {
+    const registry = new TelemetryMetricsRegistry({
+      maxSamples: 5,
+      maxCounterEntries: 3,
+      maxLabelKeyLength: 10,
+      maxLabelValueLength: 10,
+      maxLabelsPerMetric: 2,
+    });
+
+    // Ring sampling
+    for (let i = 0; i < 10; i++) {
+      registry.recordCounter("test_counter", 1, { idx: String(i) });
+    }
+    const samples = registry.getSamples("test_counter");
+    assert.equal(samples.length, 5, "samples must be capped at maxSamples (5)");
+    assert.equal(samples[samples.length - 1].labels.idx, "9");
+
+    // Cardinality bounded
+    const counterCount = (registry as any).counters.size;
+    assert.ok(counterCount <= 3, "counter map size must be bounded by maxCounterEntries");
   });
 });
 
@@ -873,5 +1039,110 @@ describe("serial cursor path", () => {
     assert.ok(h.store.getState("cursor") !== undefined, "the resume cursor must survive the tick");
     assert.ok(count(h.store, "events") > 0);
     h.store.close();
+  });
+});
+
+// ── Poison event resilience (issue #486) ────────────────────────────────────
+
+describe("pipeline poison event resilience", () => {
+  it("continues ingestion past a poison event without stalling or crashing", async () => {
+    const store = new StreamStore(":memory:");
+
+    const goodCreate: RpcEvent = {
+      id: "100-1",
+      pagingToken: "100",
+      ledger: 100,
+      ledgerClosedAt: new Date(1_700_000_100_000).toISOString(),
+      contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+      topic: [
+        "AAAADwAAAA5zdHJlYW1fY3JlYXRlZAAA", // symbol stream_created
+        "AAAABQAAAAAAAAAH",                 // u64 7
+      ],
+      value:
+        "AAAAEQAAAAEAAAAHAAAADwAAAAZzZW5kZXIAAAAAABIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwAAAAlyZWNpcGllbnQAAAAAAAASAAAAAAAAAAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAA8AAAAFdG9rZW4AAAAAAAASAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFAAAADwAAAAdkZXBvc2l0AAAAAAoAAAAAAAAAAAAAAAAAD0JAAAAADwAAAApzdGFydF90aW1lAAAAAAAFAAAAAAAAA+gAAAAPAAAACGVuZF90aW1lAAAABQAAAAAAAAfQAAAADwAAAApjYW5jZWxhYmxlAAAAAAAAAAAAAQ==",
+    };
+
+    const poisonEvent: RpcEvent = {
+      id: "101-1",
+      pagingToken: "101",
+      ledger: 101,
+      ledgerClosedAt: new Date(1_700_000_105_000).toISOString(),
+      contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+      topic: ["AAAADwAAAA5zdHJlYW1fY3JlYXRlZAAA".slice(0, 8), "AAAABQAAAAAAAAAH"], // truncated XDR
+      value: "corrupted_xdr_payload",
+    };
+
+    const goodWithdraw: RpcEvent = {
+      id: "102-1",
+      pagingToken: "102",
+      ledger: 102,
+      ledgerClosedAt: new Date(1_700_000_110_000).toISOString(),
+      contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+      topic: [
+        "AAAADwAAAAl3aXRoZHJhd24AAAA=", // symbol withdrawn
+        "AAAABQAAAAAAAAAH",             // u64 7
+      ],
+      value: getValidWithdrawnFixture().value,
+    };
+
+    const allEvents = [goodCreate, poisonEvent, goodWithdraw];
+    const tip = 105;
+
+    const source: EventSource = {
+      async getLatestLedger() {
+        return { sequence: tip };
+      },
+      async getEvents({ startLedger, cursor }: { startLedger?: number; cursor?: string }) {
+        const fromLedger = startLedger ?? (cursor ? Number(cursor) + 1 : 1);
+        const matched = allEvents.filter((e) => e.ledger >= fromLedger);
+        return {
+          events: matched,
+          latestLedger: tip,
+          cursor: String(tip),
+        };
+      },
+      getRateBudget() {
+        return {
+          maxRps: 40,
+          burstCapacity: 80,
+          availableTokens: 100,
+          observedLatencyMs: 10,
+          healthyEndpoints: 1,
+          hedgedReads: false,
+        };
+      },
+    };
+
+    const pipeline = new IngestPipeline({
+      source,
+      sink: store,
+      decode: (e) => decodeEvent(e, { contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM" }),
+      filters: [],
+      initialLedger: 99,
+      pageLimit: 100,
+      windowLedgers: 20,
+      maxWindowsPerTick: 10,
+      maxInFlight: 1,
+    });
+
+    const report = await pipeline.runTick();
+    assert.equal(report.ok, true, `Ingest tick failed: ${report.error}`);
+    assert.equal(report.caughtUp, true, "Pipeline should be caught up to tip");
+
+    // The valid stream_created should be applied
+    const stream = store.getStream("7");
+    assert.ok(stream, "Stream 7 should exist in store");
+    assert.equal(stream.deposit, "1000000");
+
+    // The valid withdrawn event should also be applied
+    assert.equal(stream.withdrawn, "2000000");
+
+    // The poison event was skipped and never applied to store
+    const events = store.getStreamHistory("7");
+    assert.equal(events.length, 2, "Only the 2 valid events should be in the store");
+    assert.equal(events[0].id, "100-1");
+    assert.equal(events[1].id, "102-1");
+
+    store.close();
   });
 });

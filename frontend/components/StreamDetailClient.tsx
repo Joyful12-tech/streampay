@@ -25,6 +25,7 @@ import {
 } from "@/lib/offramp/amount";
 import CashOutAmountStep from "@/components/offramp/CashOutAmountStep";
 import type { AssetMeta } from "@/lib/stellar";
+import StreamTimeline from "./StreamTimeline";
 
 function fmtUnits(value: bigint, meta?: AssetMeta | null): string {
   return meta ? `${formatAmount(value, meta.decimals)} ${meta.code}` : value.toString();
@@ -451,6 +452,8 @@ export default function StreamDetailClient({
           </p>
         </section>
       )}
+
+      <StreamTimeline stream={stream} decimals={assetMeta?.decimals ?? 7} />
 
       <p>
         <Link href="/">← All streams</Link>

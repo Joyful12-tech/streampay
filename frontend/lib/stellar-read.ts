@@ -12,6 +12,11 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import type { StreamPolicyView, StreamView } from "@/lib/stream-types";
+import {
+  resolvePolicySource,
+  type PolicyInput,
+} from "@/lib/template-preflight";
+import { isContractAddress, toMultisigView, type MultisigView } from "@/lib/multisig";
 // The `StreamPolicy` shape comes from the generated event-schema registry
 // (schemas/events/registry.json), shared with the indexer (issue #213).
 import type { StreamPolicy } from "@/lib/generated/events";
@@ -56,12 +61,20 @@ async function simulateRead(
   method: string,
   args: xdr.ScVal[]
 ): Promise<xdr.ScVal | null> {
+  return simulateReadOn(contract(), method, args);
+}
+
+async function simulateReadOn(
+  target: Contract,
+  method: string,
+  args: xdr.ScVal[]
+): Promise<xdr.ScVal | null> {
   const server = new rpc.Server(RPC_URL);
   const transaction = new TransactionBuilder(DUMMY_SOURCE, {
     fee: "100",
     networkPassphrase: NETWORK,
   })
-    .addOperation(contract().call(method, ...args))
+    .addOperation(target.call(method, ...args))
     .setTimeout(30)
     .build();
   const simulated = await server.simulateTransaction(transaction);
@@ -69,12 +82,7 @@ async function simulateRead(
   return simulated.result?.retval ?? null;
 }
 
-export async function readStream(streamId: string): Promise<StreamView> {
-  const retval = await simulateRead("get_stream", [u64(streamId)]);
-  if (!retval) {
-    throw new Error(`Stream #${streamId} not found or RPC unavailable`);
-  }
-  const raw = scValToNative(retval) as Record<string, unknown>;
+function toStreamView(raw: Record<string, unknown>): StreamView {
   return {
     id: String(raw.id),
     sender: String(raw.sender),
@@ -87,6 +95,27 @@ export async function readStream(streamId: string): Promise<StreamView> {
     cancelable: Boolean(raw.cancelable),
     status: String(raw.status),
   };
+}
+
+export async function readStream(streamId: string): Promise<StreamView> {
+  const retval = await simulateRead("get_stream", [u64(streamId)]);
+  if (!retval) {
+    throw new Error(`Stream #${streamId} not found or RPC unavailable`);
+  }
+  return toStreamView(scValToNative(retval) as Record<string, unknown>);
+}
+
+/**
+ * Absence-only read for route resolution: `null` means the contract returned
+ * no value for this id, while a transport/RPC failure still throws. That keeps
+ * an RPC outage from being rendered as a 404.
+ */
+export async function readStreamOptional(
+  streamId: string
+): Promise<StreamView | null> {
+  const retval = await simulateRead("get_stream", [u64(streamId)]);
+  if (!retval) return null;
+  return toStreamView(scValToNative(retval) as Record<string, unknown>);
 }
 
 export async function readAvailable(streamId: string): Promise<bigint> {
@@ -161,4 +190,104 @@ export async function readStreamPolicy(
   } catch {
     return null;
   }
+}
+/**
+ * Signer requirements of a multisig (`contracts/multisig`) at `address`, read
+ * from its `config()` view. `null` for a non-contract address, a contract
+ * that is not a multisig, or an RPC failure — the create form then shows its
+ * generic contract-address note instead.
+ */
+export async function readMultisigConfig(
+  address: string
+): Promise<MultisigView | null> {
+  if (!isContractAddress(address)) return null;
+  try {
+    const retval = await simulateReadOn(new Contract(address.trim()), "config", []);
+    if (!retval) return null;
+    return toMultisigView(scValToNative(retval), CONTRACT_ID);
+  } catch {
+    return null;
+  }
+}
+
+function toPolicyView(raw: StreamPolicy | null): StreamPolicyView | null {
+  if (!raw) return null;
+  return {
+    minDeposit: String(raw.min_deposit),
+    minDuration: Number(raw.min_duration),
+    maxDuration: Number(raw.max_duration),
+    minRate: String(raw.min_rate),
+    maxRate: String(raw.max_rate),
+  };
+}
+
+/**
+ * Policy inputs for template preflight (#793), fail-closed: unlike
+ * `readStreamPolicy` (which returns null on any failure), an RPC or
+ * simulation failure here yields `status: "unavailable"` so preflight
+ * renders "cannot verify" instead of assuming permissive bounds. The
+ * effective policy is resolved onchain by `get_stream_policy(token)`
+ * (token-specific policy takes precedence over the global default). The
+ * global default is read separately via `get_stream_policy(None)` so the
+ * reported source is accurate: a policy that merely fell back to the
+ * global default is labelled `"global"`, never `"token"`.
+ */
+export async function readTemplatePolicyInputs(
+  token: string
+): Promise<PolicyInput> {
+  try {
+    const policyRetval = await simulateReadStrict("get_stream_policy", [
+      nativeToScVal(new Address(token), { type: "address" }),
+    ]);
+    const policy = toPolicyView(
+      policyRetval
+        ? (scValToNative(policyRetval) as StreamPolicy | null)
+        : null
+    );
+    const globalRetval = await simulateReadStrict("get_stream_policy", [
+      nativeToScVal(null),
+    ]);
+    const globalPolicy = toPolicyView(
+      globalRetval
+        ? (scValToNative(globalRetval) as StreamPolicy | null)
+        : null
+    );
+    const allowedRetval = await simulateReadStrict("policy_is_asset_allowed", [
+      scAddr(token),
+    ]);
+    return {
+      status: "loaded",
+      policy,
+      assetAllowed: allowedRetval
+        ? Boolean(scValToNative(allowedRetval))
+        : null,
+      source: resolvePolicySource(policy, globalPolicy),
+      fetchedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    return {
+      status: "unavailable",
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/** Like `simulateRead`, but a simulation error throws instead of null. */
+async function simulateReadStrict(
+  method: string,
+  args: xdr.ScVal[]
+): Promise<xdr.ScVal | null> {
+  const server = new rpc.Server(RPC_URL);
+  const transaction = new TransactionBuilder(DUMMY_SOURCE, {
+    fee: "100",
+    networkPassphrase: NETWORK,
+  })
+    .addOperation(contract().call(method, ...args))
+    .setTimeout(30)
+    .build();
+  const simulated = await server.simulateTransaction(transaction);
+  if (rpc.Api.isSimulationError(simulated)) {
+    throw new Error(`simulation of ${method} failed: ${simulated.error}`);
+  }
+  return simulated.result?.retval ?? null;
 }

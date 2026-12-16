@@ -5,7 +5,9 @@ import {
   readAvailable,
   readRefundTarget,
   readStream,
+  readMultisigConfig,
   readStreamPolicy,
+  readTemplatePolicyInputs,
 } from "@/lib/stellar-read";
 import {
   decodePaymentLinkRef,
@@ -36,6 +38,15 @@ export async function fetchStreamIdsPageAction(
 
 export async function readStreamPolicyAction(token?: string) {
   return readStreamPolicy(token);
+}
+
+/** Fail-closed policy inputs for template preflight (#793). */
+export async function readTemplatePolicyAction(token: string) {
+  return readTemplatePolicyInputs(token);
+}
+
+export async function readMultisigConfigAction(address: string) {
+  return readMultisigConfig(address);
 }
 
 export interface PaymentLinkResolution {
