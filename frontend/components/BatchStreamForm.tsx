@@ -394,8 +394,13 @@ export default function BatchStreamForm({
         }}
       />
 
-      {/* Error — role="alert" so SR reads it immediately (WCAG 4.1.3) */}
+      {/* Salary-band acknowledgement error — announced immediately. */}
       {error && (
+        <p className="err" role="alert" aria-live="assertive">
+          {error}
+        </p>
+      )}
+
       {/* CSV field error — role="alert" so SR reads it immediately (WCAG 4.1.3) */}
       {csvError && (
         <p id={errorId} className="err" role="alert" aria-live="assertive">
