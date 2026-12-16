@@ -1,0 +1,188 @@
+import { assertHttpsUrl, OfframpParseError } from "./errors.ts";
+
+export interface Sep1Currency {
+  code?: string;
+  issuer?: string;
+  status?: string;
+}
+
+export interface Sep1TomlResult {
+  version?: string;
+  networkPassphrase?: string;
+  transferServer?: string;
+  transferServerSep24?: string;
+  webAuthEndpoint?: string;
+  signingKey?: string;
+  currencies: Sep1Currency[];
+}
+
+function stripTomlComment(line: string): string {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && quote === '"') {
+      escaped = true;
+      continue;
+    }
+    if (quote === null && (ch === '"' || ch === "'")) {
+      quote = ch;
+      continue;
+    }
+    if (quote === ch) {
+      quote = null;
+      continue;
+    }
+    if (quote === null && ch === "#") {
+      return line.slice(0, i);
+    }
+  }
+  if (quote !== null) {
+    throw new OfframpParseError(
+      "INVALID_TOML",
+      "sep1",
+      "Unterminated string literal in stellar.toml"
+    );
+  }
+  return line;
+}
+
+function parseTomlValue(raw: string): string | number | boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    throw new OfframpParseError("INVALID_TOML", "sep1", "Empty value in stellar.toml");
+  }
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    if (trimmed.length < 2) {
+      throw new OfframpParseError(
+        "INVALID_TOML",
+        "sep1",
+        "Unterminated quoted value in stellar.toml"
+      );
+    }
+    return trimmed.slice(1, -1);
+  }
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    throw new OfframpParseError(
+      "INVALID_TOML",
+      "sep1",
+      "Unterminated quoted value in stellar.toml"
+    );
+  }
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (/^[A-Za-z0-9_.:/-]+$/.test(trimmed)) return trimmed;
+  throw new OfframpParseError(
+    "INVALID_TOML",
+    "sep1",
+    `Invalid unquoted TOML value: ${trimmed}`
+  );
+}
+
+/**
+ * Parses a SEP-1 `stellar.toml` payload, validating HTTPS endpoints and dropping unknown keys.
+ */
+export function parseStellarToml(tomlText: string): Sep1TomlResult {
+  if (typeof tomlText !== "string") {
+    throw new OfframpParseError("INVALID_PAYLOAD", "sep1", "stellar.toml must be a string");
+  }
+
+  const root: Record<string, string | number | boolean> = {};
+  const currencies: Sep1Currency[] = [];
+  let currentSection: "root" | "currency" | "other" = "root";
+  let currentCurrency: Sep1Currency | null = null;
+
+  const lines = tomlText.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = stripTomlComment(rawLine).trim();
+    if (line.length === 0) continue;
+
+    if (line.startsWith("[[") && line.endsWith("]]")) {
+      const name = line.slice(2, -2).trim();
+      if (name === "CURRENCIES") {
+        currentSection = "currency";
+        currentCurrency = {};
+        currencies.push(currentCurrency);
+      } else {
+        currentSection = "other";
+        currentCurrency = null;
+      }
+      continue;
+    }
+
+    if (line.startsWith("[") && line.endsWith("]")) {
+      currentSection = "other";
+      currentCurrency = null;
+      continue;
+    }
+
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) {
+      throw new OfframpParseError(
+        "INVALID_TOML",
+        "sep1",
+        `Malformed line in stellar.toml: ${line}`
+      );
+    }
+
+    const key = line.slice(0, eqIdx).trim();
+    if (!/^[A-Za-z0-9_]+$/.test(key)) {
+      throw new OfframpParseError("INVALID_TOML", "sep1", `Invalid key "${key}" in stellar.toml`);
+    }
+    const value = parseTomlValue(line.slice(eqIdx + 1));
+
+    if (currentSection === "root") {
+      root[key] = value;
+    } else if (currentSection === "currency" && currentCurrency) {
+      if (key === "code" && typeof value === "string") currentCurrency.code = value;
+      if (key === "issuer" && typeof value === "string") currentCurrency.issuer = value;
+      if (key === "status" && typeof value === "string") currentCurrency.status = value;
+    }
+  }
+
+  const readOptionalString = (key: string): string | undefined => {
+    const val = root[key];
+    if (val === undefined) return undefined;
+    if (typeof val !== "string") {
+      throw new OfframpParseError(
+        "INVALID_FIELD_TYPE",
+        "sep1",
+        `Expected string for "${key}"`,
+        key
+      );
+    }
+    return val;
+  };
+
+  const transferServer = readOptionalString("TRANSFER_SERVER");
+  const transferServerSep24 = readOptionalString("TRANSFER_SERVER_SEP0024");
+  const webAuthEndpoint = readOptionalString("WEB_AUTH_ENDPOINT");
+
+  if (transferServer !== undefined) {
+    assertHttpsUrl(transferServer, "sep1", "TRANSFER_SERVER");
+  }
+  if (transferServerSep24 !== undefined) {
+    assertHttpsUrl(transferServerSep24, "sep1", "TRANSFER_SERVER_SEP0024");
+  }
+  if (webAuthEndpoint !== undefined) {
+    assertHttpsUrl(webAuthEndpoint, "sep1", "WEB_AUTH_ENDPOINT");
+  }
+
+  return {
+    version: readOptionalString("VERSION"),
+    networkPassphrase: readOptionalString("NETWORK_PASSPHRASE"),
+    transferServer,
+    transferServerSep24,
+    webAuthEndpoint,
+    signingKey: readOptionalString("SIGNING_KEY"),
+    currencies,
+  };
+}
