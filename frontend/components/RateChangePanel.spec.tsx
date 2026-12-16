@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 vi.mock("@/lib/stellar", () => ({
+  NETWORK_LABEL: "testnet",
   readPendingRateChange: vi.fn().mockResolvedValue(null),
   proposeStreamRateChange: vi.fn().mockResolvedValue(undefined),
   acceptStreamRateChange: vi.fn().mockResolvedValue(undefined),
