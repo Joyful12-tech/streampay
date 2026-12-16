@@ -92,14 +92,12 @@ export const AmendmentPanel: React.FC<AmendmentPanelProps> = ({
               setBandAck(false);
               setBandError("");
             }}
-            className="mt-1 block w-full border rounded-md shadow-sm p-2 text-sm font-mono"
-            onChange={(e) => setNewRate(e.target.value)}
             className="mt-1 block w-full border rounded-md shadow-[var(--shadow-card)] p-2 text-sm font-mono"
           />
         </div>
         {bands.length > 0 && roleOptions.length > 0 && (
           <div>
-            <label className="block text-sm font-medium text-gray-700">Salary band role / team</label>
+            <label className="block text-sm font-medium text-[var(--foreground-default)]">Salary band role / team</label>
             <select
               value={activeBandRole}
               onChange={(e) => {
@@ -142,8 +140,6 @@ export const AmendmentPanel: React.FC<AmendmentPanelProps> = ({
         <div className="flex gap-4">
           <button
             onClick={applyAmendment}
-            className="flex-1 bg-indigo-600 text-white px-4 py-2 rounded-md text-sm hover:bg-indigo-700"
-            onClick={() => onApplyAmendment(newRate, newEndTime)}
             className="flex-1 bg-[var(--accent-strong)] text-[var(--foreground-on-accent)] px-4 py-2 rounded-md text-sm hover:bg-[var(--accent-strong-hover)]"
           >
             Apply Rate & End Amendment
