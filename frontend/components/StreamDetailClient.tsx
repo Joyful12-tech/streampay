@@ -18,7 +18,7 @@ import {
 import type { StreamView } from "@/lib/stream-types";
 import { useWallet } from "@/lib/wallet-context";
 import { formatAmount } from "@/lib/format";
-import type { AssetMeta } from "@/lib/stellar";
+import { STREAM_ADMIN_CONTRACT_ID, type AssetMeta } from "@/lib/stellar";
 import StreamTimeline from "./StreamTimeline";
 import RateChangePanel from "./RateChangePanel";
 
@@ -345,7 +345,7 @@ export default function StreamDetailClient({
         </table>
       </section>
 
-      {isStreaming && address && assetMeta && (
+      {isStreaming && address && assetMeta && STREAM_ADMIN_CONTRACT_ID && (
         <RateChangePanel
           streamId={stream.id}
           sender={stream.sender}
