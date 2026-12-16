@@ -317,15 +317,23 @@ export default function StreamForm({
     setBandError(null);
 
     if (!depositParse.ok) {
-      setPolicyError(
-        describeParseFailure(t, depositParse.reason, {
+      const invalidFields = validateStreamForm(
+        { asset, token: args.token, recipient: args.recipient, deposit: args.deposit, days: args.days },
+        validationOptions(policy)
+      );
+      setFieldErrors({
+        ...Object.fromEntries(invalidFields.map((issue) => [issue.field, issue.message])),
+        deposit: describeParseFailure(t, depositParse.reason, {
           input: args.deposit,
           locale,
           decimals: 0,
-        })
-      );
+        }),
+      });
+      setPolicyError(null);
+      setFormError(null);
       return;
     }
+    setPolicyError(null);
     setFormError(null);
 
     const issues = validateStreamForm(
@@ -740,7 +748,7 @@ export default function StreamForm({
       )}
 
       {formError && (
-        <div role="alert" className="text-[var(--status-danger)] mb-4 text-sm">
+        <div role="alert" className="err mb-4 text-sm">
           {formError}
         </div>
       )}
