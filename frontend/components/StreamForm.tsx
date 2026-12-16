@@ -13,6 +13,9 @@ import type { StreamPolicyView } from "@/lib/stream-types";
 import { useLocale } from "@/lib/i18n/provider";
 import { parseTokenAmount } from "@/lib/i18n/amounts";
 import { describeParseFailure } from "@/lib/i18n/parse-error";
+import { checkSalaryBands, isSubmitBlockedByBands, type SalaryBand } from "@/lib/stream-validation";
+import { loadSalaryBands } from "@/lib/payroll/storage";
+import SalaryBandWarnings, { type BandCheckRow } from "@/components/SalaryBandWarnings";
 
 /** Asset choices on the create form: native XLM, or a token contract id. */
 type AssetChoice = "native" | "contract";
@@ -34,6 +37,10 @@ export default function StreamForm({
   const [busy, setBusy] = useState(false);
   const [policy, setPolicy] = useState<StreamPolicyView | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
+  const [bands, setBands] = useState<SalaryBand[]>([]);
+  const [bandRole, setBandRole] = useState("");
+  const [bandAck, setBandAck] = useState(false);
+  const [bandError, setBandError] = useState<string | null>(null);
 
   const { t, locale, formatToken } = useLocale();
 
@@ -54,6 +61,64 @@ export default function StreamForm({
     asset === "native"
       ? { code: "XLM", decimals: 7 }
       : contractMeta ?? { code: "TOKEN", decimals: 7 };
+
+  // Salary bands are optional local guardrails; empty list means no band UI.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBands(loadSalaryBands());
+  }, []);
+
+  const roleOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const roles: string[] = [];
+    for (const band of bands) {
+      if (band.asset.trim().toUpperCase() !== assetMeta.code.toUpperCase()) continue;
+      if (!seen.has(band.role)) {
+        seen.add(band.role);
+        roles.push(band.role);
+      }
+    }
+    return roles;
+  }, [bands, assetMeta.code]);
+  const activeBandRole = roleOptions.includes(bandRole)
+    ? bandRole
+    : (roleOptions[0] ?? "");
+
+  const durationDays = parseFloat(args.days || "0");
+  const durationSeconds = Number.isFinite(durationDays)
+    ? Math.floor(durationDays * 86400)
+    : 0;
+
+  const bandChecks = useMemo<BandCheckRow[]>(() => {
+    if (
+      bands.length === 0 ||
+      !depositParse.ok ||
+      depositVal <= 0n ||
+      durationSeconds <= 0
+    ) {
+      return [];
+    }
+    const ratePerSecond = depositVal / BigInt(durationSeconds);
+    return [
+      {
+        check: checkSalaryBands({
+          asset: assetMeta.code,
+          decimals: assetMeta.decimals,
+          ratePerSecond,
+          role: activeBandRole || undefined,
+          bands,
+        }),
+      },
+    ];
+  }, [
+    bands,
+    depositParse.ok,
+    depositVal,
+    durationSeconds,
+    assetMeta.code,
+    assetMeta.decimals,
+    activeBandRole,
+  ]);
 
   // Load asset meta for contract token choices
   useEffect(() => {
@@ -107,6 +172,8 @@ export default function StreamForm({
     (k: keyof StreamArgs) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
       setPolicyError(null);
+      setBandError(null);
+      setBandAck(false);
       setArgs((prev) => ({
         ...prev,
         [k]:
@@ -118,7 +185,8 @@ export default function StreamForm({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setPolicyError(null);
+          setPolicyError(null);
+    setBandError(null);
 
     if (!depositParse.ok) {
       setPolicyError(
@@ -178,6 +246,11 @@ export default function StreamForm({
       }
     }
 
+    if (isSubmitBlockedByBands(bandChecks.map((row) => row.check), bandAck)) {
+      setBandError("Acknowledge the salary-band warning to continue.");
+      return;
+    }
+
     setBusy(true);
     try {
       // Native XLM streams through its Stellar Asset Contract; the contract
@@ -217,7 +290,11 @@ export default function StreamForm({
           <select
             id={assetId}
             value={asset}
-            onChange={(e) => setAsset(e.target.value as AssetChoice)}
+            onChange={(e) => {
+              setAsset(e.target.value as AssetChoice);
+              setBandAck(false);
+              setBandError(null);
+            }}
             required
           >
             <option value="native">{t("form.assetNative")}</option>
@@ -429,6 +506,44 @@ export default function StreamForm({
           {BigInt(policy.maxRate) > 0n &&
             ` | ${t("form.policyMaxRate")}: ${formatToken(BigInt(policy.maxRate), assetMeta.decimals)} ${assetMeta.code}${t("form.unitPerSecond")}`}
         </p>
+      )}
+
+      {bands.length > 0 && roleOptions.length > 0 && (
+        <div className="row">
+          <div>
+            <label htmlFor={`${formId}-band-role`}>Salary band role / team</label>
+            <select
+              id={`${formId}-band-role`}
+              value={activeBandRole}
+              onChange={(e) => {
+                setBandRole(e.target.value);
+                setBandAck(false);
+                setBandError(null);
+              }}
+            >
+              {roleOptions.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      <SalaryBandWarnings
+        rows={bandChecks}
+        acknowledged={bandAck}
+        onAcknowledgeChange={(next) => {
+          setBandAck(next);
+          setBandError(null);
+        }}
+      />
+
+      {bandError && (
+        <div role="alert" style={{ color: "#ef4444", marginBottom: "1rem", fontSize: "0.9rem" }}>
+          {bandError}
+        </div>
       )}
 
       {policyError && (

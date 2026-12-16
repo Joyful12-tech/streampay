@@ -4,6 +4,32 @@ import { useEffect, useId, useState } from "react";
 import { parseBatchCsv, type BatchStreamEntry } from "@/lib/batch";
 import { fetchAssetMeta, type AssetMeta } from "@/lib/stellar";
 import { formatAmount } from "@/lib/format";
+import { checkSalaryBands, isSubmitBlockedByBands, type SalaryBand } from "@/lib/stream-validation";
+import { loadSalaryBands } from "@/lib/payroll/storage";
+import SalaryBandWarnings, { type BandCheckRow } from "@/components/SalaryBandWarnings";
+
+function buildBandChecks(
+  entries: BatchStreamEntry[],
+  assetCode: string,
+  decimals: number,
+  role: string,
+  bands: SalaryBand[]
+): BandCheckRow[] {
+  if (bands.length === 0 || entries.length === 0) return [];
+  return entries.map((entry, index) => {
+    const ratePerSecond = BigInt(entry.deposit) / BigInt(entry.duration);
+    return {
+      label: `Row ${index + 1} (${entry.recipient})`,
+      check: checkSalaryBands({
+        asset: assetCode,
+        decimals,
+        ratePerSecond,
+        role: role || undefined,
+        bands,
+      }),
+    };
+  });
+}
 
 export default function BatchStreamForm({
   onCreate,
@@ -20,8 +46,45 @@ export default function BatchStreamForm({
   const [cancelable, setCancelable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [bands, setBands] = useState<SalaryBand[]>([]);
+  const [bandRole, setBandRole] = useState("");
+  const [bandAck, setBandAck] = useState(false);
 
   const assetMeta: AssetMeta = loadedMeta ?? { code: "TOKEN", decimals: 7 };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBands(loadSalaryBands());
+  }, []);
+
+  const roleOptions: string[] = [];
+  if (loadedMeta) {
+    for (const band of bands) {
+      if (band.asset.trim().toUpperCase() !== loadedMeta.code.toUpperCase()) continue;
+      if (!roleOptions.includes(band.role)) roleOptions.push(band.role);
+    }
+  }
+  const activeBandRole = roleOptions.includes(bandRole)
+    ? bandRole
+    : (roleOptions[0] ?? "");
+
+  const previewEntries: BatchStreamEntry[] | null = (() => {
+    if (!csv.trim()) return [];
+    try {
+      return parseBatchCsv(csv);
+    } catch {
+      // Incomplete input while typing
+      return null;
+    }
+  })();
+
+  const bandChecks = buildBandChecks(
+    loadedMeta && token.trim() && previewEntries ? previewEntries : [],
+    assetMeta.code,
+    assetMeta.decimals,
+    activeBandRole,
+    bands
+  );
 
   useEffect(() => {
     let active = true;
@@ -56,6 +119,17 @@ export default function BatchStreamForm({
       entries = parseBatchCsv(csv);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+      return;
+    }
+    const checks = buildBandChecks(
+      entries,
+      assetMeta.code,
+      assetMeta.decimals,
+      activeBandRole,
+      bands
+    );
+    if (isSubmitBlockedByBands(checks.map((row) => row.check), bandAck)) {
+      setError("Acknowledge the salary-band warning to continue.");
       return;
     }
     setBusy(true);
@@ -96,7 +170,10 @@ export default function BatchStreamForm({
         required
         placeholder="C… (SAC id)"
         value={token}
-        onChange={(e) => setToken(e.target.value)}
+        onChange={(e) => {
+          setToken(e.target.value);
+          setBandAck(false);
+        }}
         aria-describedby={tokenHintId}
         autoComplete="off"
       />
@@ -117,7 +194,10 @@ export default function BatchStreamForm({
         rows={7}
         placeholder={"address,rate,duration\nG…,1000,2592000"}
         value={csv}
-        onChange={(e) => setCsv(e.target.value)}
+        onChange={(e) => {
+          setCsv(e.target.value);
+          setBandAck(false);
+        }}
         aria-describedby={`${csvHintId}${error ? ` ${errorId}` : ""}`}
         aria-invalid={error ? true : undefined}
       />
@@ -149,17 +229,30 @@ export default function BatchStreamForm({
         contract applies this batch atomically.
       </p>
 
-      {(() => {
-        let previewEntries: BatchStreamEntry[] = [];
-        try {
-          if (csv.trim()) {
-            previewEntries = parseBatchCsv(csv);
-          }
-        } catch {
-          // Incomplete input while typing
-        }
+      {bands.length > 0 && roleOptions.length > 0 && (
+        <div className="row">
+          <div>
+            <label htmlFor={`${formId}-band-role`}>Salary band role / team</label>
+            <select
+              id={`${formId}-band-role`}
+              value={activeBandRole}
+              onChange={(e) => {
+                setBandRole(e.target.value);
+                setBandAck(false);
+              }}
+            >
+              {roleOptions.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
-        if (previewEntries.length === 0) return null;
+      {(() => {
+        if (!previewEntries || previewEntries.length === 0) return null;
 
         const totalDeposit = previewEntries.reduce(
           (sum, e) => sum + BigInt(e.deposit),
@@ -218,6 +311,15 @@ export default function BatchStreamForm({
           </div>
         );
       })()}
+
+      <SalaryBandWarnings
+        rows={bandChecks}
+        acknowledged={bandAck}
+        onAcknowledgeChange={(next) => {
+          setBandAck(next);
+          setError("");
+        }}
+      />
 
       {/* Error — role="alert" so SR reads it immediately (WCAG 4.1.3) */}
       {error && (
