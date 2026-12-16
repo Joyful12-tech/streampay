@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { checkSalaryBands, isSubmitBlockedByBands, type SalaryBand } from "@/lib/stream-validation";
 import { loadSalaryBands } from "@/lib/payroll/storage";
@@ -73,7 +74,7 @@ export default function RateChangePanel(props: {
   return (
     <section className="card" aria-labelledby={`rate-change-${streamId}`}>
       <h2 id={`rate-change-${streamId}`}>Change stream rate</h2>
-      <p className="muted">Propose a new {assetCode} rate per second (smallest units). The rate changes only after the other party accepts.</p>
+      <p className="muted">Propose a new {assetCode} rate per second (smallest units). The rate changes only after the other party accepts. <Link href="/settings/salary-bands">Manage salary bands</Link>.</p>
       {pending ? (
         <>
           <p role="status">Pending proposal: <strong>{pending.amountPerSecond} base units/second</strong>. Expires {new Date(pending.expiresAt * 1000).toLocaleString()}.</p>
