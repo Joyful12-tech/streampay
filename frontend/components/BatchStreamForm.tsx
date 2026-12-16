@@ -271,7 +271,7 @@ export default function BatchStreamForm({
         onBlur={() =>
           setCsvError(validateBatchCsv(csv, validationOptions)?.message ?? "")
         }
-        aria-describedby={`${csvHintId}${csvError ? ` ${errorId}` : ""}`
+        aria-describedby={`${csvHintId}${csvError ? ` ${errorId}` : ""}`}
         aria-invalid={csvError ? true : undefined}
       />
       <span id={csvHintId} className="sr-only">
