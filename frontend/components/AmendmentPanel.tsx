@@ -124,7 +124,7 @@ export const AmendmentPanel: React.FC<AmendmentPanelProps> = ({
           }}
         />
         {bandError && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-[var(--status-danger)]">
             {bandError}
           </p>
         )}
