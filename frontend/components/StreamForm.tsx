@@ -148,7 +148,7 @@ export default function StreamForm({
     : (roleOptions[0] ?? "");
 
   const durationDays = parseFloat(args.days || "0");
-  const durationSeconds = Number.isFinite(durationDays)
+  const streamDurationSeconds = Number.isFinite(durationDays)
     ? Math.floor(durationDays * 86400)
     : 0;
 
@@ -157,11 +157,11 @@ export default function StreamForm({
       bands.length === 0 ||
       !depositParse.ok ||
       depositVal <= 0n ||
-      durationSeconds <= 0
+      streamDurationSeconds <= 0
     ) {
       return [];
     }
-    const ratePerSecond = depositVal / BigInt(durationSeconds);
+    const ratePerSecond = depositVal / BigInt(streamDurationSeconds);
     return [
       {
         check: checkSalaryBands({
@@ -177,7 +177,7 @@ export default function StreamForm({
     bands,
     depositParse.ok,
     depositVal,
-    durationSeconds,
+    streamDurationSeconds,
     assetMeta.code,
     assetMeta.decimals,
     activeBandRole,
@@ -294,8 +294,6 @@ export default function StreamForm({
       setPolicyError(null);
       setBandError(null);
       setBandAck(false);
-      setArgs((prev) => ({
-        ...prev,
       const next: StreamArgs = {
         ...args,
         [k]:
@@ -325,6 +323,9 @@ export default function StreamForm({
           locale,
           decimals: 0,
         })
+      );
+      return;
+    }
     setFormError(null);
 
     const issues = validateStreamForm(
@@ -413,7 +414,6 @@ export default function StreamForm({
               setBandAck(false);
               setBandError(null);
             }}
-            onChange={(e) => setAsset(e.target.value as AssetChoice)}
             disabled={busy}
             required
           >
