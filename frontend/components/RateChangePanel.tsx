@@ -22,6 +22,7 @@ export default function RateChangePanel(props: {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setBands(loadSalaryBands());
     let active = true;
     readPendingRateChange(streamId).then((value) => { if (active) setPending(value); })
