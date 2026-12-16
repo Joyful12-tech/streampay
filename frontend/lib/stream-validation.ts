@@ -308,6 +308,9 @@ export function toBandAcknowledgement(
     entered: result.entered,
     magnitude: result.magnitude,
   };
+}
+
+/**
  * Field-level validation for the stream creation forms (`StreamForm` and
  * `BatchStreamForm`).
  *
