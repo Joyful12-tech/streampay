@@ -54,6 +54,18 @@ describe("validateSalaryBand", () => {
     );
   });
 
+  it("compares decimal bounds exactly when their scales differ", () => {
+    const valid = validateSalaryBand({
+      role: "Dev", asset: "USDC", period: "monthly", min: "1.5", max: "2",
+    });
+    assert.equal(valid, null);
+
+    const invalid = validateSalaryBand({
+      role: "Dev", asset: "USDC", period: "monthly", min: "2", max: "1.5",
+    });
+    assert.match(invalid!, /at least the minimum/);
+  });
+
   it("rejects missing fields, non-positive values and inverted ranges", () => {
     assert.match(
       validateSalaryBand({
