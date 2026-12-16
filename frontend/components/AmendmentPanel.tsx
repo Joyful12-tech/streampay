@@ -79,11 +79,11 @@ export const AmendmentPanel: React.FC<AmendmentPanelProps> = ({
   }
 
   return (
-    <div className="bg-white shadow rounded-lg p-6 max-w-lg mx-auto">
-      <h3 className="text-lg font-medium text-gray-900 mb-4">Stream Amendment & Partial Cancel (Stream #{streamId})</h3>
+    <div className="bg-[var(--surface-raised)] shadow-[var(--shadow-card)] rounded-lg p-6 max-w-lg mx-auto">
+      <h3 className="text-lg font-medium text-[var(--foreground-default)] mb-4">Stream Amendment & Partial Cancel (Stream #{streamId})</h3>
       <div className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700">New Rate (per second)</label>
+          <label className="block text-sm font-medium text-[var(--foreground-default)]">New Rate (per second)</label>
           <input
             type="text"
             value={newRate}
@@ -93,6 +93,8 @@ export const AmendmentPanel: React.FC<AmendmentPanelProps> = ({
               setBandError("");
             }}
             className="mt-1 block w-full border rounded-md shadow-sm p-2 text-sm font-mono"
+            onChange={(e) => setNewRate(e.target.value)}
+            className="mt-1 block w-full border rounded-md shadow-[var(--shadow-card)] p-2 text-sm font-mono"
           />
         </div>
         {bands.length > 0 && roleOptions.length > 0 && (
@@ -129,24 +131,26 @@ export const AmendmentPanel: React.FC<AmendmentPanelProps> = ({
           </p>
         )}
         <div>
-          <label className="block text-sm font-medium text-gray-700">New End Time (Timestamp)</label>
+          <label className="block text-sm font-medium text-[var(--foreground-default)]">New End Time (Timestamp)</label>
           <input
             type="text"
             value={newEndTime}
             onChange={(e) => setNewEndTime(e.target.value)}
-            className="mt-1 block w-full border rounded-md shadow-sm p-2 text-sm font-mono"
+            className="mt-1 block w-full border rounded-md shadow-[var(--shadow-card)] p-2 text-sm font-mono"
           />
         </div>
         <div className="flex gap-4">
           <button
             onClick={applyAmendment}
             className="flex-1 bg-indigo-600 text-white px-4 py-2 rounded-md text-sm hover:bg-indigo-700"
+            onClick={() => onApplyAmendment(newRate, newEndTime)}
+            className="flex-1 bg-[var(--accent-strong)] text-[var(--foreground-on-accent)] px-4 py-2 rounded-md text-sm hover:bg-[var(--accent-strong-hover)]"
           >
             Apply Rate & End Amendment
           </button>
           <button
             onClick={() => onPartialCancel(newEndTime)}
-            className="flex-1 bg-amber-600 text-white px-4 py-2 rounded-md text-sm hover:bg-amber-700"
+            className="flex-1 bg-[var(--status-danger-button)] text-[var(--foreground-on-danger)] px-4 py-2 rounded-md text-sm hover:bg-[var(--status-danger-button-end)]"
           >
             Partial Cancel & Refund Surplus
           </button>
