@@ -728,16 +728,19 @@ export default function StreamForm({
       />
 
       {bandError && (
-        <div role="alert" style={{ color: "#ef4444", marginBottom: "1rem", fontSize: "0.9rem" }}>
+        <div role="alert" className="text-[var(--status-danger)] mb-4 text-sm">
           {bandError}
         </div>
       )}
 
       {policyError && (
-        <div role="alert" style={{ color: "#ef4444", marginBottom: "1rem", fontSize: "0.9rem" }}>
+        <div role="alert" className="text-[var(--status-danger)] mb-4 text-sm">
           {policyError}
+        </div>
+      )}
+
       {formError && (
-        <div role="alert" style={{ color: "var(--status-danger)", marginBottom: "1rem", fontSize: "0.9rem" }}>
+        <div role="alert" className="text-[var(--status-danger)] mb-4 text-sm">
           {formError}
         </div>
       )}
