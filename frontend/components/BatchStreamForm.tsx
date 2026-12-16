@@ -227,8 +227,6 @@ export default function BatchStreamForm({
         onChange={(e) => {
           setToken(e.target.value);
           setBandAck(false);
-        }}
-        aria-describedby={tokenHintId}
           setFormError("");
           if (tokenError) {
             setTokenError(validateTokenContractId(e.target.value, t) ?? "");
@@ -265,9 +263,6 @@ export default function BatchStreamForm({
         onChange={(e) => {
           setCsv(e.target.value);
           setBandAck(false);
-        }}
-        aria-describedby={`${csvHintId}${error ? ` ${errorId}` : ""}`}
-        aria-invalid={error ? true : undefined}
           setFormError("");
           if (csvError) {
             setCsvError(validateBatchCsv(e.target.value, validationOptions)?.message ?? "");
@@ -276,7 +271,7 @@ export default function BatchStreamForm({
         onBlur={() =>
           setCsvError(validateBatchCsv(csv, validationOptions)?.message ?? "")
         }
-        aria-describedby={`${csvHintId}${csvError ? ` ${errorId}` : ""}`}
+        aria-describedby={`${csvHintId}${csvError ? ` ${errorId}` : ""}`
         aria-invalid={csvError ? true : undefined}
       />
       <span id={csvHintId} className="sr-only">
