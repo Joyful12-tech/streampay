@@ -44,8 +44,8 @@ export default function SalaryBandWarnings({
       role="alert"
       aria-labelledby={titleId}
       style={{
-        border: "1px solid #f59e0b",
-        background: "rgba(245, 158, 11, 0.08)",
+        border: "1px solid var(--status-warning-border)",
+        background: "var(--status-warning-subtle)",
         borderRadius: "8px",
         padding: "12px 16px",
         margin: "14px 0",
