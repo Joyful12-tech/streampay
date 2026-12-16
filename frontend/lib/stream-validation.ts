@@ -90,7 +90,13 @@ export function validateSalaryBand(band: {
   const max = parseDecimal(band.max);
   if (!max) return "Maximum must be a positive number.";
   if (min.num <= 0n) return "Minimum must be greater than zero.";
-  if (max.num < min.num) return "Maximum must be at least the minimum.";
+  // Decimal strings may have different scales (e.g. 2 and 1.5). Compare
+  // their exact integer representations at a shared scale, never raw numerators.
+  const minAtMaxScale = min.num * 10n ** BigInt(max.scale);
+  const maxAtMinScale = max.num * 10n ** BigInt(min.scale);
+  if (maxAtMinScale < minAtMaxScale) {
+    return "Maximum must be at least the minimum.";
+  }
   return null;
 }
 
