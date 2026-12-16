@@ -5,7 +5,10 @@
  * never read them.
  */
 import { NETWORK_LABEL } from "../stellar.ts";
-import type { SalaryBand } from "../stream-validation.ts";
+import {
+  validateSalaryBand,
+  type SalaryBand,
+} from "../stream-validation.ts";
 
 const keyFor = () => `streampay:${NETWORK_LABEL}:salaryBands`;
 
@@ -15,7 +18,32 @@ export function loadSalaryBands(): SalaryBand[] {
     const raw = window.localStorage.getItem(keyFor());
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SalaryBand[]) : [];
+    if (!Array.isArray(parsed)) return [];
+
+    // localStorage is user-editable and may contain stale or malformed data.
+    // Validate the complete shape before any component reads band properties.
+    return parsed.filter((value): value is SalaryBand => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+      const band = value as Record<string, unknown>;
+      if (
+        typeof band.id !== "string" ||
+        !band.id.trim() ||
+        typeof band.role !== "string" ||
+        typeof band.asset !== "string" ||
+        typeof band.period !== "string" ||
+        typeof band.min !== "string" ||
+        typeof band.max !== "string" ||
+        typeof band.createdAt !== "number" ||
+        !Number.isFinite(band.createdAt)
+      ) return false;
+      return validateSalaryBand({
+        role: band.role,
+        asset: band.asset,
+        period: band.period as SalaryBand["period"],
+        min: band.min,
+        max: band.max,
+      }) === null;
+    });
   } catch {
     return [];
   }
