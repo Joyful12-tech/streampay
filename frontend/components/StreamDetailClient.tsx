@@ -41,6 +41,8 @@ function snapshotFromStream(stream: StreamView): StreamSnapshot {
   };
 }
 
+const MIN_CLAIM = 1n;
+
 export default function StreamDetailClient({
   initialStream,
   anchorLimits = null,
@@ -163,18 +165,17 @@ export default function StreamDetailClient({
     deposit > 0n ? Math.min(100, Number((withdrawn * 100n) / deposit)) : 0;
   const isRecipient = address !== null && address === stream.recipient;
   const isSender = address !== null && address === stream.sender;
+  const decimalsReady = assetMeta !== null;
   const withdrawTerms = {
-    decimals: assetMeta?.decimals ?? 7,
+    decimals: assetMeta?.decimals ?? 0,
     code: assetMeta?.code ?? "units",
-    minAmount: anchorLimits?.minAmount ?? null,
+    minAmount: anchorLimits?.minAmount ?? MIN_CLAIM,
     maxAmount: anchorLimits?.maxAmount ?? null,
   };
   // Live validation against the canonical available balance and anchor limits.
-  const validation = validateCashOutAmount(
-    amount,
-    available,
-    withdrawTerms
-  );
+  const validation = decimalsReady
+    ? validateCashOutAmount(amount, available, withdrawTerms)
+    : { valid: false, amount: 0n, error: "Loading asset decimals…" };
 
   // Current displayed value for the live counter
   const displayRaw =
@@ -189,11 +190,21 @@ export default function StreamDetailClient({
       : displayRaw.toString();
 
   async function doWithdraw(max: boolean) {
-    if (!address) return;
+    if (!address || !decimalsReady) return;
     setActionError("");
     setStatus("");
     try {
+      const freshAvailable = BigInt(await readAvailableAction(id));
       if (max) {
+        const confirmMax = confirmCashOutAmount(
+          freshAvailable,
+          freshAvailable,
+          withdrawTerms
+        );
+        if (!confirmMax.valid) {
+          setActionError(confirmMax.error ?? "Amount is not valid.");
+          return;
+        }
         const { withdrawMaxFromStream } = await import("@/lib/stellar");
         const paid = await withdrawMaxFromStream(address, stream.id, signTransaction);
         setStatus(`Claimed ${fmtUnits(paid, assetMeta)}.`);
@@ -204,7 +215,6 @@ export default function StreamDetailClient({
         }
         // Confirmation re-validates against a fresh accrued read. The amount
         // is never silently increased.
-        const freshAvailable = BigInt(await readAvailableAction(id));
         const confirm = confirmCashOutAmount(
           validation.amount,
           freshAvailable,
@@ -453,7 +463,7 @@ export default function StreamDetailClient({
         </section>
       )}
 
-      <StreamTimeline stream={stream} decimals={assetMeta?.decimals ?? 7} />
+      <StreamTimeline stream={stream} decimals={assetMeta?.decimals ?? 0} />
 
       <p>
         <Link href="/">← All streams</Link>
