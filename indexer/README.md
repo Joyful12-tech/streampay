@@ -68,6 +68,7 @@ The service indexes stream lifecycle, withdrawal, rate-change, ownership, refund
 | `SHUTDOWN_DRAIN_MS` | `10000` | On SIGTERM/SIGINT, how long in-flight ingest and outbox dispatch may finish before the process exits (exit code `0` if drained, `1` if the window expired). Keep it below your orchestrator's kill grace period |
 | `WASM_PLUGIN_TIMEOUT_MS` | `500` | Per-invocation wall-clock budget for a WASM plugin transform, in milliseconds (max 5000). A plugin that exceeds it is killed and the subscription falls back to the raw stream |
 | `WASM_REDACTION_ENABLED` | unset (off) | Set to `1` to truncate full Stellar addresses in delivered event data to the 8-character prefix. Redaction runs after plugin transforms, never before |
+| `AUDIT_SIGNER_SECRET` | unset | Stellar secret key signing audit export manifests (`GET /api/audit/export`); falls back to `CHECKPOINT_SIGNER_SECRET`, and the route answers `503` with neither set. See [docs/AUDIT_EXPORT.md](../docs/AUDIT_EXPORT.md) |
 
 This table is the short version. [docs/INDEXER_OPERATIONS.md §1](../docs/INDEXER_OPERATIONS.md#1-configuration) explains each variable's behaviour, its validation, the ingest/RPC knobs read by the config code (`INGEST_*`, `RPC_MAX_RPS`, `RPC_URL_FALLBACK_n`), and deployment profiles.
 
@@ -236,6 +237,22 @@ Returns the latest indexed projection, or `404` if not found:
   "updatedAt": "2026-01-01T00:00:00Z"
 }
 ```
+
+### Audit Log Export
+`GET /api/audit/export?fromLedger&toLedger&limit&cursor&format=json|csv|manifest`
+
+Signed, hash-chained export of governance (policy/template/oracle) and
+stream lifecycle events for offline auditor verification. Pages resume via
+the manifest's HMAC-signed `nextCursor` (altered cursors are refused);
+coverage gaps — including ranges predating governance ingestion — are
+explicit warnings inside the signed manifest. Requires an
+`operator:admin` API key when scoped keys are enabled; otherwise no login
+of its own, like the other read surfaces. Per-client rate limit defaults
+to 30/minute
+(`AUDIT_EXPORT_RATE_LIMIT_PER_MINUTE`). Verify a bundle with
+`npm run audit:verify -- bundle.json --pubkey G...` (`--pubkey` is
+required). Full design, trust model and key management:
+[docs/AUDIT_EXPORT.md](../docs/AUDIT_EXPORT.md).
 
 ### Streams by Address
 `GET /address/:addr/streams`
@@ -478,6 +495,68 @@ indexer database requires a fresh-database reindex because older outbox history
 lacks newly subscribed rate, ownership, and sender-transfer events. Analytics
 fails closed rather than serving incomplete history; see the
 [upgrade requirement](../docs/ANALYTICS.md#upgrade-history-requirement).
+
+---
+
+### Scoped API keys (issue #811)
+
+With `INDEXER_API_KEYS_ENABLED=1`, every HTTP route except `GET /health` and
+`GET /graphql/schema` requires a scoped API key, presented as
+`X-Api-Key: spk_<prefix>_<secret>` (or the same value as a bearer token).
+Keys are bound to a tenant, carry scopes, expire optionally, and are stored
+only as SHA-256 digests — the plaintext is shown once, at creation or
+rotation, and can never be recovered. Authentication reads the key row on
+every request (no decision cache), so revocation and expiry apply to the
+very next request.
+
+| Scope | Routes |
+|---|---|
+| `streams:read` | `/streams*`, `/address/*`, `/events/stream`, `POST /graphql` |
+| `analytics:read` | `/api/analytics/*` reads |
+| `analytics:admin` | `POST /api/analytics/rebuild`, `POST /api/analytics/refresh` (mutations; a read key cannot change data) |
+| `webhooks:admin` | `/api/webhooks/*` (tenant comes from the key) |
+| `outbox:replay` | `/api/outbox/*` |
+| `keys:admin` | `/api/keys*` for the key's own tenant |
+| `operator:admin` | `/metrics`, `/api/ingest/stats`, `/api/audit/export`, `/api/traces/*`, `/api/anomaly/*`, `/api/wasm/*`, anything unrecognised |
+
+Scopes are independent — holding one never implies another — and path
+matching for the scope check is case-insensitive with trailing slashes
+ignored, exactly like the router, so case variants cannot misroute a
+check. `operator:admin` can only be granted (or rotated) with the admin
+token; a tenant `keys:admin` key attempting either gets
+`403 { code: "scope_not_grantable" }`.
+
+Unknown routes fail closed: no key is `401`, a key without the scope is
+`403 { code: "insufficient_scope", required_scope }`. Each key has a
+per-minute rate limit (default 300, maximum 10,000) and an hourly quota
+(default 10,000, maximum 1,000,000), overridable per key within those
+ceilings; exhaustion is `429` with `Retry-After`,
+`retry_after_seconds`, and `X-RateLimit-*` / `X-Quota-*` budget headers on
+authenticated responses. GraphQL rejections use the GraphQL error envelope
+with the same codes and never return partial data. On `POST /graphql` the
+tenant is bound to the key; a body `tenant` naming someone else is `403`.
+
+Key management (admin token, or a `keys:admin` key for its own tenant —
+another tenant's key ids read as `404`):
+
+- `POST /api/keys` `{ tenant_id, name, scopes, expires_at?, rate_limit_per_minute?, hourly_quota? }` → `201` with the one-time `key`.
+- `GET /api/keys` — metadata only, including `last_used_at` and `status`.
+- `POST /api/keys/:id/rotate` — new one-time secret; the old one dies immediately.
+- `POST /api/keys/:id/revoke` (or `DELETE /api/keys/:id`) — immediate.
+- `GET /api/keys/usage`, `GET /api/keys/:id/usage` — hourly metering buckets
+  by key/route-template/status. Labels never contain addresses or amounts.
+  Metering is buffered in memory and flushed in batches; it never blocks or
+  fails the read path, and buffer drops are counted in `metering.dropped`.
+- `GET /api/keys/audit` — create/rotate/revoke audit log for the tenant.
+
+Migration from bearer tokens: set `INDEXER_API_ADMIN_TOKEN` and
+`INDEXER_API_KEYS_ENABLED=1`, mint keys with the admin token, move clients
+over, then set `INDEXER_API_LEGACY_BEARER=0`. Until then the analytics
+bearer token still opens analytics routes (reads and rebuild/refresh — it
+is the operator's pre-existing credential, not a read key) and webhook
+tenant keys still open webhook routes; neither grants anything else. The
+admin token only manages keys — it has no data-route access. See
+[docs/INDEXER_OPERATIONS.md](../docs/INDEXER_OPERATIONS.md) §1.4.
 
 ---
 
