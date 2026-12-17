@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   diffRoster,
@@ -6,6 +9,8 @@ import {
   parseRosterCsv,
   type RosterRow,
 } from "./roster-csv";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const SAMPLE_ROSTER: RosterRow[] = [
   {
@@ -73,12 +78,50 @@ describe("Payroll CSV roster export & round-trip diff", () => {
     ]);
   });
 
-  it("neutralizes formula-injection prefixes and escapes commas/quotes/unicode", () => {
+  it("neutralizes formula-injection prefixes (including leading whitespace) and escapes commas/quotes/unicode", () => {
     expect(escapeCsvCell("=SUM(A1:A2)")).toBe("'=SUM(A1:A2)");
+    expect(escapeCsvCell(" =SUM(A1:A2)")).toBe("' =SUM(A1:A2)");
+    expect(escapeCsvCell("\t=SUM(A1:A2)")).toBe("'\t=SUM(A1:A2)");
     expect(escapeCsvCell("+1234")).toBe("'+1234");
     expect(escapeCsvCell("-cmd")).toBe("'-cmd");
     expect(escapeCsvCell("@evil")).toBe("'@evil");
     expect(escapeCsvCell('José, "Jr."')).toBe('"José, ""Jr."""');
+  });
+
+  it("round-trips names with newlines and '=SUM without false changes", () => {
+    const specialRows: RosterRow[] = [
+      {
+        ...SAMPLE_ROSTER[0],
+        name: "Alex\nChen",
+        department: "=SUM(1,2)",
+      },
+    ];
+    const csv = exportRosterCsv(specialRows);
+    const parsed = parseRosterCsv(csv);
+    expect(parsed.errors).toEqual([]);
+    const diff = diffRoster(specialRows, parsed.rows);
+    expect(diff.changed).toEqual([]);
+    expect(diff.unchangedCount).toBe(1);
+  });
+
+  it("rejects bad cancelable values, empty IDs, and empty amounts with clear errors", () => {
+    const badCsv = [
+      "employee_id,name,department,stellar_address,monthly_amount_usdc,deposit_units,duration_seconds,rate_per_sec,cancelable",
+      ",Alex,Eng,GABC,1000,100,60,1,true",
+      "EMP-001,Alex,Eng,GABC,,100,60,1,true",
+      "EMP-002,Alex,Eng,GABC,1000,100,60,1,maybe",
+    ].join("\n");
+    const parsed = parseRosterCsv(badCsv);
+    expect(parsed.rows).toEqual([]);
+    expect(parsed.errors).toHaveLength(3);
+  });
+
+  it("matches the golden CSV fixture exactly", () => {
+    const golden = readFileSync(
+      path.resolve(__dirname, "../__fixtures__/payroll/roster-golden.csv"),
+      "utf8",
+    ).replace(/\r\n/g, "\n");
+    expect(exportRosterCsv(SAMPLE_ROSTER)).toBe(golden);
   });
 
   it("flags duplicate employee_id keys and warns on header-only re-import", () => {

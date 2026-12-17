@@ -44,14 +44,18 @@ export interface RosterDiff {
   warnings: string[];
 }
 
-const FORMULA_PREFIX_RE = /^[=+\-@]/;
+const FORMULA_PREFIX_RE = /^[\s\t\r\n]*[=+\-@]/;
 
 export function neutralizeFormulaInjection(value: string): string {
   return FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
 }
 
-export function escapeCsvCell(value: string, neutralizeFormula = true): string {
-  const safe = neutralizeFormula ? neutralizeFormulaInjection(value) : value;
+export function stripFormulaGuard(value: string): string {
+  return value.startsWith("'") && FORMULA_PREFIX_RE.test(value.slice(1)) ? value.slice(1) : value;
+}
+
+export function escapeCsvCell(value: string): string {
+  const safe = neutralizeFormulaInjection(value);
   if (/[",\r\n]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
@@ -66,25 +70,28 @@ export function exportRosterCsv(rows: readonly RosterRow[]): string {
       escapeCsvCell(row.name),
       escapeCsvCell(row.department),
       escapeCsvCell(row.stellar_address),
-      escapeCsvCell(normalizeDecimal(row.monthly_amount_usdc), false),
-      escapeCsvCell(normalizeInteger(row.deposit_units), false),
-      escapeCsvCell(normalizeInteger(row.duration_seconds), false),
-      escapeCsvCell(normalizeInteger(row.rate_per_sec), false),
+      escapeCsvCell(normalizeDecimal(row.monthly_amount_usdc)),
+      escapeCsvCell(normalizeInteger(row.deposit_units)),
+      escapeCsvCell(normalizeInteger(row.duration_seconds)),
+      escapeCsvCell(normalizeInteger(row.rate_per_sec)),
       row.cancelable ? "true" : "false",
     ].join(","),
   );
   return [header, ...lines].join("\n");
 }
 
-function parseCsvLine(line: string): string[] {
-  const cells: string[] = [];
+function splitCsvRecords(csv: string): string[][] {
+  const normalized = csv.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const records: string[][] = [];
+  let row: string[] = [];
   let current = "";
   let inQuotes = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i];
     if (inQuotes) {
       if (ch === '"') {
-        if (line[i + 1] === '"') {
+        if (normalized[i + 1] === '"') {
           current += '"';
           i += 1;
         } else {
@@ -96,14 +103,24 @@ function parseCsvLine(line: string): string[] {
     } else if (ch === '"') {
       inQuotes = true;
     } else if (ch === ",") {
-      cells.push(current);
+      row.push(current);
+      current = "";
+    } else if (ch === "\n") {
+      row.push(current);
+      if (row.some((c) => c.trim().length > 0)) {
+        records.push(row);
+      }
+      row = [];
       current = "";
     } else {
       current += ch;
     }
   }
-  cells.push(current);
-  return cells;
+  row.push(current);
+  if (row.some((c) => c.trim().length > 0)) {
+    records.push(row);
+  }
+  return records;
 }
 
 export function parseRosterCsv(csv: string): {
@@ -111,17 +128,13 @@ export function parseRosterCsv(csv: string): {
   duplicateKeys: string[];
   errors: string[];
 } {
-  const lines = csv
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .filter((l) => l.trim().length > 0);
+  const records = splitCsvRecords(csv);
 
-  if (lines.length === 0) {
+  if (records.length === 0) {
     return { rows: [], duplicateKeys: [], errors: ["Empty CSV input"] };
   }
 
-  const header = parseCsvLine(lines[0]).map((h) => h.trim());
+  const header = records[0].map((h) => h.trim());
   const expected = [...ROSTER_CSV_COLUMNS];
   if (
     header.length !== expected.length ||
@@ -139,13 +152,38 @@ export function parseRosterCsv(csv: string): {
   const duplicateKeys: string[] = [];
   const errors: string[] = [];
 
-  for (let i = 1; i < lines.length; i += 1) {
-    const cells = parseCsvLine(lines[i]);
+  for (let i = 1; i < records.length; i += 1) {
+    const cells = records[i];
     if (cells.length !== expected.length) {
       errors.push(`Row ${i + 1}: expected ${expected.length} columns, got ${cells.length}`);
       continue;
     }
-    const employee_id = cells[0].trim();
+    const employee_id = stripFormulaGuard(cells[0]).trim();
+    if (employee_id.length === 0) {
+      errors.push(`Row ${i + 1}: employee_id must not be empty`);
+      continue;
+    }
+
+    const monthly_amount_usdc = stripFormulaGuard(cells[4]).trim();
+    if (!/^\d+(\.\d+)?$/.test(monthly_amount_usdc)) {
+      errors.push(`Row ${i + 1}: invalid monthly_amount_usdc "${monthly_amount_usdc}"`);
+      continue;
+    }
+
+    const deposit_units = stripFormulaGuard(cells[5]).trim();
+    const duration_seconds = stripFormulaGuard(cells[6]).trim();
+    const rate_per_sec = stripFormulaGuard(cells[7]).trim();
+    if (!/^\d+$/.test(deposit_units) || !/^\d+$/.test(duration_seconds) || !/^\d+$/.test(rate_per_sec)) {
+      errors.push(`Row ${i + 1}: deposit_units, duration_seconds, and rate_per_sec must be non-empty integers`);
+      continue;
+    }
+
+    const cancelableRaw = stripFormulaGuard(cells[8]).trim().toLowerCase();
+    if (cancelableRaw !== "true" && cancelableRaw !== "false") {
+      errors.push(`Row ${i + 1}: cancelable must be "true" or "false", got "${cells[8].trim()}"`);
+      continue;
+    }
+
     if (seen.has(employee_id)) {
       if (!duplicateKeys.includes(employee_id)) duplicateKeys.push(employee_id);
     } else {
@@ -154,14 +192,14 @@ export function parseRosterCsv(csv: string): {
 
     rows.push({
       employee_id,
-      name: cells[1],
-      department: cells[2].trim(),
-      stellar_address: cells[3].trim(),
-      monthly_amount_usdc: cells[4].trim(),
-      deposit_units: cells[5].trim(),
-      duration_seconds: cells[6].trim(),
-      rate_per_sec: cells[7].trim(),
-      cancelable: cells[8].trim().toLowerCase() === "true",
+      name: stripFormulaGuard(cells[1]),
+      department: stripFormulaGuard(cells[2]).trim(),
+      stellar_address: stripFormulaGuard(cells[3]).trim(),
+      monthly_amount_usdc,
+      deposit_units,
+      duration_seconds,
+      rate_per_sec,
+      cancelable: cancelableRaw === "true",
     });
   }
 
