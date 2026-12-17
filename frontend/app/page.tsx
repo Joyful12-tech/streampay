@@ -29,6 +29,7 @@ import { useWallet } from "@/lib/wallet-context";
 import { useLocale } from "@/lib/i18n/provider";
 import StreamForm from "@/components/StreamForm";
 import BatchStreamForm from "@/components/BatchStreamForm";
+import PayrollPlanningPanel from "@/components/PayrollPlanningPanel";
 import StreamList from "@/components/StreamList";
 import TaxLotExport from "@/components/TaxLotExport";
 import WalletButton from "@/components/WalletButton";
@@ -303,6 +304,7 @@ export default function Home() {
       />
 
       <BatchStreamForm
+        makerAddress={address}
         onCreate={async (token, entries, cancelable) => {
           try {
             const ids = await createStreams(address, token, entries, cancelable, signTransaction);
@@ -320,6 +322,8 @@ export default function Home() {
           }
         }}
       />
+
+      <PayrollPlanningPanel address={address} streams={streams} />
 
       <section className="card">
         <h2>{t("home.fetchById")}</h2>

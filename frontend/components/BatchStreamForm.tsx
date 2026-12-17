@@ -33,6 +33,13 @@ function buildBandChecks(
 import { readStreamPolicyAction } from "@/app/actions";
 import type { StreamPolicyView } from "@/lib/stream-types";
 import { useLocale } from "@/lib/i18n/provider";
+import PayrollApprovalsSection from "@/components/PayrollApprovalsSection";
+import {
+  loadPayrollApprovalState,
+  markPayrollRunExecuted,
+  payrollReleaseGate,
+  savePayrollApprovalState,
+} from "@/lib/payroll-approval-store";
 import {
   mapCreationErrorToField,
   validateBatchCsv,
@@ -42,12 +49,20 @@ import {
 
 export default function BatchStreamForm({
   onCreate,
+  makerAddress,
 }: {
   onCreate: (
     token: string,
     entries: BatchStreamEntry[],
     cancelable: boolean
   ) => Promise<boolean>;
+  /**
+   * Connected wallet releasing the batch. When present (the real app),
+   * maker-checker approval gates release: policy setup + approver panel
+   * mount below, and submit is blocked until quorum for batches above
+   * the policy threshold. Absent only in stories/tests.
+   */
+  makerAddress?: string | null;
 }) {
   const [token, setToken] = useState("");
   const [loadedMeta, setLoadedMeta] = useState<AssetMeta | null>(null);
@@ -179,10 +194,36 @@ export default function BatchStreamForm({
     if (isSubmitBlockedByBands(checks.map((row) => row.check), bandAck)) {
       setError("Acknowledge the salary-band warning to continue.");
       return;
+    // Maker-checker gate: the real release action checks approvals
+    // against persisted state before anything is submitted.
+    let approvedRunId: string | undefined;
+    if (makerAddress) {
+      const gate = payrollReleaseGate(loadPayrollApprovalState(), {
+        maker: makerAddress,
+        token: token.trim(),
+        entries,
+        cancelable,
+        now: Math.floor(Date.now() / 1000),
+      });
+      if (!gate.allowed) {
+        setFormError(gate.message);
+        return;
+      }
+      approvedRunId = gate.run?.id;
     }
     setBusy(true);
     try {
       if (await onCreate(token.trim(), entries, cancelable)) {
+        if (makerAddress && approvedRunId) {
+          savePayrollApprovalState(
+            markPayrollRunExecuted(
+              loadPayrollApprovalState(),
+              approvedRunId,
+              makerAddress,
+              Math.floor(Date.now() / 1000),
+            ),
+          );
+        }
         setCsv("");
       }
     } catch (err) {
@@ -413,6 +454,21 @@ export default function BatchStreamForm({
         <p className="err" role="alert" aria-live="assertive">
           {formError}
         </p>
+      )}
+
+      {makerAddress && (
+        <PayrollApprovalsSection
+          makerAddress={makerAddress}
+          token={token}
+          entries={(() => {
+            try {
+              return csv.trim() ? parseBatchCsv(csv) : null;
+            } catch {
+              return null;
+            }
+          })()}
+          cancelable={cancelable}
+        />
       )}
 
       <button type="submit" disabled={busy}>
