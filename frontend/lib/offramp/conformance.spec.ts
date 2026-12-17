@@ -78,6 +78,15 @@ describe("SEP-1 stellar.toml conformance", () => {
     expect(parsed).not.toHaveProperty("CUSTOM_ANCHOR_FLAG");
   });
 
+  it("parses anchor with multi-line ACCOUNTS array", () => {
+    const res = parseStellarToml(readTextFixture("sep1/anchor-multiline-accounts.toml"));
+    expect(res.accounts).toEqual([
+      "GANCHORSIGNINGKEYEXAMPLE00000000000000000000000000000001",
+      "GANCHOROPERATINGKEYEXAMPLE000000000000000000000000000002",
+    ]);
+    expect(res.transferServerSep24).toBe("https://anchor.example.test/sep24");
+  });
+
   it("parses anchor without TRANSFER_SERVER_SEP0024", () => {
     const raw = readTextFixture("sep1/anchor-without-sep24.toml");
     const parsed = parseStellarToml(raw);

@@ -155,10 +155,34 @@ export function parseStellarToml(tomlText: string): Sep1TomlResult {
   let currentSection: "root" | "currency" | "other" = "root";
   let currentCurrency: Sep1Currency | null = null;
 
+  let pendingKey: string | null = null;
+  let pendingArrayLines: string[] = [];
+
+  const assignValue = (key: string, value: TomlValue) => {
+    if (currentSection === "root") {
+      root[key] = value;
+    } else if (currentSection === "currency" && currentCurrency) {
+      if (key === "code" && typeof value === "string") currentCurrency.code = value;
+      if (key === "issuer" && typeof value === "string") currentCurrency.issuer = value;
+      if (key === "status" && typeof value === "string") currentCurrency.status = value;
+    }
+  };
+
   const lines = tomlText.split(/\r?\n/);
   for (const rawLine of lines) {
     const line = stripTomlComment(rawLine).trim();
     if (line.length === 0) continue;
+
+    if (pendingKey !== null) {
+      pendingArrayLines.push(line);
+      if (line.endsWith("]")) {
+        const value = parseTomlValue(pendingArrayLines.join(" "));
+        assignValue(pendingKey, value);
+        pendingKey = null;
+        pendingArrayLines = [];
+      }
+      continue;
+    }
 
     if (line.startsWith("[[") && line.endsWith("]]")) {
       const name = line.slice(2, -2).trim();
@@ -192,15 +216,23 @@ export function parseStellarToml(tomlText: string): Sep1TomlResult {
     if (!/^[A-Za-z0-9_]+$/.test(key)) {
       throw new OfframpParseError("INVALID_TOML", "sep1", `Invalid key "${key}" in stellar.toml`);
     }
-    const value = parseTomlValue(line.slice(eqIdx + 1));
-
-    if (currentSection === "root") {
-      root[key] = value;
-    } else if (currentSection === "currency" && currentCurrency) {
-      if (key === "code" && typeof value === "string") currentCurrency.code = value;
-      if (key === "issuer" && typeof value === "string") currentCurrency.issuer = value;
-      if (key === "status" && typeof value === "string") currentCurrency.status = value;
+    const rawVal = line.slice(eqIdx + 1).trim();
+    if (rawVal.startsWith("[") && !rawVal.endsWith("]")) {
+      pendingKey = key;
+      pendingArrayLines = [rawVal];
+      continue;
     }
+
+    const value = parseTomlValue(rawVal);
+    assignValue(key, value);
+  }
+
+  if (pendingKey !== null) {
+    throw new OfframpParseError(
+      "INVALID_TOML",
+      "sep1",
+      `Unterminated multi-line array for "${pendingKey}" in stellar.toml`
+    );
   }
 
   const readOptionalString = (key: string): string | undefined => {
