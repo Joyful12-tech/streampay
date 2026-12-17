@@ -9,6 +9,7 @@ export interface Sep1Currency {
 export interface Sep1TomlResult {
   version?: string;
   networkPassphrase?: string;
+  accounts?: string[];
   transferServer?: string;
   transferServerSep24?: string;
   webAuthEndpoint?: string;
@@ -51,10 +52,64 @@ function stripTomlComment(line: string): string {
   return line;
 }
 
-function parseTomlValue(raw: string): string | number | boolean {
+type TomlValue = string | number | boolean | string[];
+
+function parseTomlArray(raw: string): string[] {
+  const inner = raw.slice(1, -1).trim();
+  if (inner.length === 0) return [];
+  const items: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && quote === '"') {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (quote === null && (ch === '"' || ch === "'")) {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (quote === ch) {
+      quote = null;
+      current += ch;
+      continue;
+    }
+    if (quote === null && ch === ",") {
+      const token = current.trim();
+      if (token.length > 0) {
+        items.push(String(parseTomlValue(token)));
+      }
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (quote !== null) {
+    throw new OfframpParseError("INVALID_TOML", "sep1", "Unterminated string in TOML array");
+  }
+  const tail = current.trim();
+  if (tail.length > 0) {
+    items.push(String(parseTomlValue(tail)));
+  }
+  return items;
+}
+
+function parseTomlValue(raw: string): TomlValue {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     throw new OfframpParseError("INVALID_TOML", "sep1", "Empty value in stellar.toml");
+  }
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    return parseTomlArray(trimmed);
   }
   if (
     (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
@@ -95,7 +150,7 @@ export function parseStellarToml(tomlText: string): Sep1TomlResult {
     throw new OfframpParseError("INVALID_PAYLOAD", "sep1", "stellar.toml must be a string");
   }
 
-  const root: Record<string, string | number | boolean> = {};
+  const root: Record<string, TomlValue> = {};
   const currencies: Sep1Currency[] = [];
   let currentSection: "root" | "currency" | "other" = "root";
   let currentCurrency: Sep1Currency | null = null;
@@ -176,9 +231,19 @@ export function parseStellarToml(tomlText: string): Sep1TomlResult {
     assertHttpsUrl(webAuthEndpoint, "sep1", "WEB_AUTH_ENDPOINT");
   }
 
+  const accountsVal = root["ACCOUNTS"];
+  let accounts: string[] | undefined;
+  if (accountsVal !== undefined) {
+    if (!Array.isArray(accountsVal)) {
+      throw new OfframpParseError("INVALID_FIELD_TYPE", "sep1", 'Expected array for "ACCOUNTS"', "ACCOUNTS");
+    }
+    accounts = accountsVal;
+  }
+
   return {
     version: readOptionalString("VERSION"),
     networkPassphrase: readOptionalString("NETWORK_PASSPHRASE"),
+    ...(accounts ? { accounts } : {}),
     transferServer,
     transferServerSep24,
     webAuthEndpoint,

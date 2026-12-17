@@ -28,7 +28,7 @@ function collectFixtureFiles(dir: string): string[] {
     const full = path.join(dir, entry);
     if (statSync(full).isDirectory()) {
       files.push(...collectFixtureFiles(full));
-    } else if (entry.endsWith(".json") || entry.endsWith(".toml")) {
+    } else if (entry.endsWith(".json") || entry.endsWith(".toml") || entry.endsWith(".md")) {
       files.push(full);
     }
   }
@@ -293,9 +293,13 @@ describe("SEP-24 transaction status conformance", () => {
 
 describe("Offramp fixture sanitization guard", () => {
   const FORBIDDEN_KEY_PATTERN =
-    /\b(access_token|refresh_token|bearer|jwt|client_secret|api_key|secret_key|password|kyc_status|kyc_verified|ssn|passport|iban|routing_number|bank_account|account_number|fiat_payout_reference)\b/i;
+    /(?:^|[^a-z0-9_])(access_token|refresh_token|bearer|jwt|client_secret|api_key|secret_key|password|kyc_status|kyc_verified|ssn|passport|iban|routing_number|bank_account|account_number|fiat_payout_reference)[a-z0-9_]*/i;
   const JWT_VALUE_PATTERN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
   const STELLAR_SECRET_SEED_PATTERN = /\bS[A-Z2-7]{55}\b/;
+
+  it("matches underscore-suffixed sensitive keys like bank_account_last4", () => {
+    expect('{"bank_account_last4": "1234"}').toMatch(FORBIDDEN_KEY_PATTERN);
+  });
 
   it("ensures all offramp fixtures are free of tokens, secrets, and KYC/bank keys", () => {
     const files = collectFixtureFiles(FIXTURE_ROOT);

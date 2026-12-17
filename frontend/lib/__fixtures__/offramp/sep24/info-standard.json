@@ -21,9 +21,14 @@
       "enabled": true
     }
   },
-  "feature_flags": {
+  "features": {
     "account_creation": false,
     "claimable_balances": true
+  },
+  "fee": {
+    "enabled": true,
+    "authentication_required": false,
+    "description": "Fee schedule varies by asset"
   },
   "_unknown_anchor_metadata": {
     "region": "global"

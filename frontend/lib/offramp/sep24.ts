@@ -8,9 +8,22 @@ export interface Sep24AssetInfo {
   max_amount?: number;
 }
 
+export interface Sep24FeaturesInfo {
+  account_creation?: boolean;
+  claimable_balances?: boolean;
+}
+
+export interface Sep24FeeInfo {
+  enabled: boolean;
+  authentication_required?: boolean;
+  description?: string;
+}
+
 export interface Sep24Info {
   withdraw: Record<string, Sep24AssetInfo>;
   deposit?: Record<string, Sep24AssetInfo>;
+  features?: Sep24FeaturesInfo;
+  fee?: Sep24FeeInfo;
 }
 
 export interface Sep24InteractiveResponse {
@@ -206,7 +219,46 @@ export function parseSep24Info(payload: unknown): Sep24Info {
   const deposit =
     payload.deposit !== undefined ? parseAssetMap(payload.deposit, "deposit") : undefined;
 
-  return deposit ? { withdraw, deposit } : { withdraw };
+  let features: Sep24FeaturesInfo | undefined;
+  if (payload.features !== undefined) {
+    if (!isPlainObject(payload.features)) {
+      throw new OfframpParseError("INVALID_FIELD_TYPE", "sep24_info", 'Expected object for "features"', "features");
+    }
+    features = {
+      ...(typeof payload.features.account_creation === "boolean"
+        ? { account_creation: payload.features.account_creation }
+        : {}),
+      ...(typeof payload.features.claimable_balances === "boolean"
+        ? { claimable_balances: payload.features.claimable_balances }
+        : {}),
+    };
+  }
+
+  let fee: Sep24FeeInfo | undefined;
+  if (payload.fee !== undefined) {
+    if (!isPlainObject(payload.fee)) {
+      throw new OfframpParseError("INVALID_FIELD_TYPE", "sep24_info", 'Expected object for "fee"', "fee");
+    }
+    if (typeof payload.fee.enabled !== "boolean") {
+      throw new OfframpParseError("INVALID_FIELD_TYPE", "sep24_info", 'Expected boolean for "fee.enabled"', "fee.enabled");
+    }
+    fee = {
+      enabled: payload.fee.enabled,
+      ...(typeof payload.fee.authentication_required === "boolean"
+        ? { authentication_required: payload.fee.authentication_required }
+        : {}),
+      ...(typeof payload.fee.description === "string"
+        ? { description: payload.fee.description }
+        : {}),
+    };
+  }
+
+  return {
+    withdraw,
+    ...(deposit ? { deposit } : {}),
+    ...(features ? { features } : {}),
+    ...(fee ? { fee } : {}),
+  };
 }
 
 /**
