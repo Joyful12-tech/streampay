@@ -194,6 +194,7 @@ export default function BatchStreamForm({
     if (isSubmitBlockedByBands(checks.map((row) => row.check), bandAck)) {
       setError("Acknowledge the salary-band warning to continue.");
       return;
+    }
     // Maker-checker gate: the real release action checks approvals
     // against persisted state before anything is submitted.
     let approvedRunId: string | undefined;

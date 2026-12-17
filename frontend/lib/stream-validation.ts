@@ -116,6 +116,20 @@ const assetMatches = (a: string, b: string) =>
  * highest `min` first, then highest `max`, then lexicographically smallest id.
  * This is documented in the salary-band settings UI.
  */
+function compareDecimalStrings(a: string, b: string): number {
+  const pa = parseDecimal(a);
+  const pb = parseDecimal(b);
+  const numA = pa ? pa.num : 0n;
+  const numB = pb ? pb.num : 0n;
+  const scaleA = pa ? pa.scale : 0;
+  const scaleB = pb ? pb.scale : 0;
+  const maxScale = Math.max(scaleA, scaleB);
+  const scaledA = numA * 10n ** BigInt(maxScale - scaleA);
+  const scaledB = numB * 10n ** BigInt(maxScale - scaleB);
+  if (scaledA === scaledB) return 0;
+  return scaledA > scaledB ? 1 : -1;
+}
+
 export function selectMatchingBand(
   bands: SalaryBand[],
   asset: string,
@@ -130,12 +144,10 @@ export function selectMatchingBand(
     .filter((band) => assetMatches(band.asset, asset))
     .slice()
     .sort((a, b) => {
-      const minA = parseDecimal(a.min)?.num ?? 0n;
-      const minB = parseDecimal(b.min)?.num ?? 0n;
-      if (minA !== minB) return minB > minA ? 1 : -1;
-      const maxA = parseDecimal(a.max)?.num ?? 0n;
-      const maxB = parseDecimal(b.max)?.num ?? 0n;
-      if (maxA !== maxB) return maxB > maxA ? 1 : -1;
+      const minCmp = compareDecimalStrings(b.min, a.min);
+      if (minCmp !== 0) return minCmp;
+      const maxCmp = compareDecimalStrings(b.max, a.max);
+      if (maxCmp !== 0) return maxCmp;
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
   return matching[0] ?? null;

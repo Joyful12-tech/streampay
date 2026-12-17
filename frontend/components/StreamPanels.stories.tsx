@@ -25,9 +25,6 @@ function blurActiveElement() {
   if (active instanceof HTMLElement) active.blur();
 }
 
-const ORIGINAL_RATE = "11574";
-const ORIGINAL_END_TIME = "1770206400";
-
 const meta = {
   title: "Streams/Panels",
   tags: ["autodocs"],
