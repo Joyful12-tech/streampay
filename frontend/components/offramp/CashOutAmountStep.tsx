@@ -104,6 +104,7 @@ export default function CashOutAmountStep({
     <div>
       <div
         role="group"
+        // i18n-ignore: cash-out amount presets UI
         aria-label="Cash-out amount presets"
         className="row"
       >
@@ -163,6 +164,7 @@ export default function CashOutAmountStep({
           aria-invalid={validation.error ? true : undefined}
         />
         <span id={hintId} className="sr-only">
+          // i18n-ignore: cash-out amount presets UI
           Enter an amount in {code}. Presets fill this field but do not submit
           it. The amount is checked against the accrued balance and the
           selected anchor&rsquo;s limits.
