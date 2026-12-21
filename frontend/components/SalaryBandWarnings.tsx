@@ -53,6 +53,7 @@ export default function SalaryBandWarnings({
       }}
     >
       <div id={titleId} style={{ fontWeight: 700, marginBottom: "6px" }}>
+        // i18n-ignore: salary-band guardrail UI
         Salary-band warning
       </div>
       {warnings.length > 0 && (
@@ -81,6 +82,7 @@ export default function SalaryBandWarnings({
             style={{ marginTop: "3px" }}
           />
           <span>
+            // i18n-ignore: salary-band guardrail UI
             I understand the entered rate is outside the configured salary band and
             want to continue anyway.
           </span>

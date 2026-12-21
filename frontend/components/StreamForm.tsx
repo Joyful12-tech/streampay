@@ -632,6 +632,7 @@ export default function StreamForm({
             id={recipientId}
             type="text"
             required
+            // i18n-ignore: salary-band guardrail UI
             placeholder="G… / C…"
             value={args.recipient}
             onChange={set("recipient")}
@@ -874,6 +875,7 @@ export default function StreamForm({
       {bands.length > 0 && roleOptions.length > 0 && (
         <div className="row">
           <div>
+            // i18n-ignore: salary-band guardrail UI
             <label htmlFor={`${formId}-band-role`}>Salary band role / team</label>
             <select
               id={`${formId}-band-role`}

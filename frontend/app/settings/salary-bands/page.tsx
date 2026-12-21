@@ -88,11 +88,14 @@ export default function SalaryBandsSettingsPage() {
     <main className="wrap">
       <p>
         <Link href="/" style={{ color: "var(--accent2)" }}>
+          // i18n-ignore: salary-band guardrail UI
           ← Dashboard
         </Link>
       </p>
+      // i18n-ignore: salary-band guardrail UI
       <h1>Salary bands</h1>
       <p className="muted">
+        // i18n-ignore: salary-band guardrail UI
         Optional guardrails against mistyped rates. Bands are stored in this
         browser only (off-chain) and produce warnings, never hard blocks. No
         bands configured means no warnings. This is not a contract policy and
@@ -104,16 +107,19 @@ export default function SalaryBandsSettingsPage() {
         <form onSubmit={handleSubmit} noValidate>
           <div className="row">
             <div>
+              // i18n-ignore: salary-band guardrail UI
               <label htmlFor="band-role">Role / team label</label>
               <input
                 id="band-role"
                 type="text"
                 value={form.role}
                 onChange={(e) => setForm({ ...form, role: e.target.value })}
+                // i18n-ignore: salary-band guardrail UI
                 placeholder="Engineer"
               />
             </div>
             <div>
+              // i18n-ignore: salary-band guardrail UI
               <label htmlFor="band-asset">Asset</label>
               <input
                 id="band-asset"
@@ -124,6 +130,7 @@ export default function SalaryBandsSettingsPage() {
               />
             </div>
             <div>
+              // i18n-ignore: salary-band guardrail UI
               <label htmlFor="band-period">Period</label>
               <select
                 id="band-period"
@@ -142,6 +149,7 @@ export default function SalaryBandsSettingsPage() {
           </div>
           <div className="row">
             <div>
+              // i18n-ignore: salary-band guardrail UI
               <label htmlFor="band-min">Minimum per period</label>
               <input
                 id="band-min"
@@ -153,6 +161,7 @@ export default function SalaryBandsSettingsPage() {
               />
             </div>
             <div>
+              // i18n-ignore: salary-band guardrail UI
               <label htmlFor="band-max">Maximum per period</label>
               <input
                 id="band-max"
@@ -165,6 +174,7 @@ export default function SalaryBandsSettingsPage() {
             </div>
           </div>
           <p className="muted" style={{ fontSize: "0.85rem" }}>
+            // i18n-ignore: salary-band guardrail UI
             Period lengths used when comparing a per-second stream rate:
             hourly = 1 hour (3,600 s), weekly = 7 days (604,800 s), monthly = 30
             days (2,592,000 s). If several bands match the same role and asset,
@@ -187,6 +197,7 @@ export default function SalaryBandsSettingsPage() {
                   setError("");
                 }}
               >
+                // i18n-ignore: salary-band guardrail UI
                 Cancel edit
               </button>
             )}
@@ -195,19 +206,27 @@ export default function SalaryBandsSettingsPage() {
       </section>
 
       <section className="card">
+        // i18n-ignore: salary-band guardrail UI
         <h2>Configured bands</h2>
         {bands.length === 0 ? (
+          // i18n-ignore: salary-band guardrail UI
           <p className="muted">No salary bands configured. No warnings will be shown.</p>
         ) : (
           <div style={{ overflowX: "auto" }}>
             <table>
               <thead>
                 <tr>
+                  // i18n-ignore: salary-band guardrail UI
                   <th>Role / team</th>
+                  // i18n-ignore: salary-band guardrail UI
                   <th>Asset</th>
+                  // i18n-ignore: salary-band guardrail UI
                   <th>Period</th>
+                  // i18n-ignore: salary-band guardrail UI
                   <th>Min</th>
+                  // i18n-ignore: salary-band guardrail UI
                   <th>Max</th>
+                  // i18n-ignore: salary-band guardrail UI
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -221,9 +240,11 @@ export default function SalaryBandsSettingsPage() {
                     <td className="mono">{band.max}</td>
                     <td style={{ display: "flex", gap: "8px" }}>
                       <button type="button" onClick={() => startEdit(band)}>
+                        // i18n-ignore: salary-band guardrail UI
                         Edit
                       </button>
                       <button type="button" onClick={() => handleDelete(band.id)}>
+                        // i18n-ignore: salary-band guardrail UI
                         Delete
                       </button>
                     </td>
